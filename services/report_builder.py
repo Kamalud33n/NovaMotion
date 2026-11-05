@@ -8,6 +8,8 @@ streaming routes.
 import os
 import io
 import datetime
+import contextvars
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import matplotlib
 matplotlib.use("Agg")
@@ -38,6 +40,44 @@ from services.helpers import (
 )
 
 
+# ── Timezone handling ────────────────────────────────────────────────────
+# The DB stores naive UTC (the client sends toISOString()). Reports are
+# rendered in the viewer's own timezone, passed from the browser as an IANA
+# name (e.g. "Asia/Muscat"). The active timezone lives in a ContextVar that
+# build_report_sync / build_session_report_sync set at their start, so the
+# chart / table helpers below don't each need a tz parameter.
+_UTC = datetime.timezone.utc
+_TZ = contextvars.ContextVar("report_tz", default=_UTC)
+
+
+def _resolve_tz(name):
+    """IANA name -> tzinfo. Missing / invalid names fall back to UTC."""
+    try:
+        return ZoneInfo(name) if name else _UTC
+    except (ZoneInfoNotFoundError, ValueError):
+        return _UTC
+
+
+def _local(dt):
+    """Naive-UTC datetime (as stored in the DB) -> datetime in the report tz."""
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=_UTC)
+    return dt.astimezone(_TZ.get())
+
+
+def _now_local():
+    return datetime.datetime.now(_TZ.get())
+
+
+def _tz_label():
+    n = _now_local()
+    off = n.strftime("%z") or "+0000"
+    return f"{getattr(_TZ.get(), 'key', 'UTC')} (UTC{off[:3]}:{off[3:]})"
+
+
+
 def game_label(game_id: str | None) -> str:
     """Friendly display name for a game_id (game/registry.py), falling back
     to the raw id if it's ever missing from the registry."""
@@ -52,7 +92,7 @@ def _make_progress_chart(sessions: list) -> io.BytesIO:
     idx   = list(range(1, len(plot_sessions) + 1))
     acc   = [s.accuracy_percentage for s in plot_sessions]
     rom   = [s.average_rom for s in plot_sessions]
-    dates = [s.start_time.strftime("%m/%d") for s in plot_sessions]
+    dates = [_local(s.start_time).strftime("%m/%d") for s in plot_sessions]
 
     fig, ax1 = plt.subplots(figsize=(6.5, 2.3), dpi=150)
     fig.patch.set_facecolor("white")
@@ -327,7 +367,7 @@ def _footer_block(st: dict) -> list:
     return [
         Spacer(1, 22),
         HRFlowable(width="100%", thickness=0.75, color=PDF_GREY_BORDER, spaceAfter=14),
-        Paragraph(f"Generated: {datetime.datetime.now().strftime('%Y-%m-%d %H:%M')}", st["body"]),
+        Paragraph(f"Generated: {_now_local().strftime('%Y-%m-%d %H:%M')}  ·  {_tz_label()}", st["body"]),
         Spacer(1, 26),
         Paragraph("Therapist Signature: _________________________", st["body"]),
         Spacer(1, 10),
@@ -358,7 +398,7 @@ def _make_balloon_chart(sessions: list):
     if all(r != r for r in rates):             # NaN != NaN -> no pop rate anywhere
         return None
     idx   = list(range(1, len(plot) + 1))
-    dates = [s.start_time.strftime("%m/%d") for s in plot]
+    dates = [_local(s.start_time).strftime("%m/%d") for s in plot]
 
     fig, ax1 = plt.subplots(figsize=(6.5, 2.3), dpi=150)
     fig.patch.set_facecolor("white")
@@ -465,7 +505,7 @@ def _balloon_period_blocks(sessions: list, st: dict, doc_width: float = None) ->
         reason = sd.get("finish_reason") or "—"
         rows.append([
             Paragraph(s.id[:8], st["table_cell"]),
-            Paragraph(s.start_time.strftime("%Y-%m-%d"), st["table_cell"]),
+            Paragraph(_local(s.start_time).strftime("%Y-%m-%d"), st["table_cell"]),
             Paragraph(f"{b['reps']}/{target}" if target else str(b["reps"]), st["table_cell"]),
             Paragraph(str(b["misses"]) if b["misses"] is not None else "—", st["table_cell"]),
             Paragraph(f"{b['avg_time_to_pop']:.1f}s" if b["reps"] else "—", st["table_cell"]),
@@ -683,8 +723,13 @@ def build_report_sync(
     range_end: datetime.datetime | None = None,
     exercise_type: str | None = None,
     game_id: str | None = None,
+    tz_name: str | None = None,
 ) -> str:
     """Pure sync function — safe to run in executor alongside async WS loop.
+
+    tz_name is the viewer's IANA timezone (e.g. "Asia/Muscat"); all times in
+    the PDF, the weekly/monthly cutoffs and the custom date range are
+    interpreted in it. Invalid / missing -> UTC.
 
     report_type controls which sessions are included:
       - "weekly"  -> sessions from the last 7 days
@@ -698,6 +743,7 @@ def build_report_sync(
     or "full history of Rehab Runner" instead of every session mixed
     together.
     """
+    _TZ.set(_resolve_tz(tz_name))
     with get_db() as db:
         p = db.query(Patient).filter(Patient.id == patient_id).first()
         if not p:
@@ -712,19 +758,26 @@ def build_report_sync(
         if not all_sessions:
             raise HTTPException(404, "No sessions found for this patient")
 
-        now = datetime.datetime.now()
+        # DB values are naive UTC, so cutoffs / ranges are compared in naive UTC;
+        # only the labels shown in the PDF use the viewer's local date.
+        now_utc   = datetime.datetime.now(_UTC).replace(tzinfo=None)
+        now_local = _now_local()
         if report_type == "weekly":
-            cutoff = now - datetime.timedelta(days=7)
+            cutoff = now_utc - datetime.timedelta(days=7)
             sessions = [s for s in all_sessions if s.start_time >= cutoff]
-            period_label = f"Weekly Report — last 7 days (as of {now.strftime('%Y-%m-%d')})"
+            period_label = f"Weekly Report — last 7 days (as of {now_local.strftime('%Y-%m-%d')})"
         elif report_type == "monthly":
-            cutoff = now - datetime.timedelta(days=30)
+            cutoff = now_utc - datetime.timedelta(days=30)
             sessions = [s for s in all_sessions if s.start_time >= cutoff]
-            period_label = f"Monthly Report — last 30 days (as of {now.strftime('%Y-%m-%d')})"
+            period_label = f"Monthly Report — last 30 days (as of {now_local.strftime('%Y-%m-%d')})"
         elif report_type == "custom":
+            # range_start / range_end are the user's local dates; convert to UTC.
+            tz = _TZ.get()
+            rs  = range_start.replace(tzinfo=tz).astimezone(_UTC).replace(tzinfo=None)
+            re_ = range_end.replace(tzinfo=tz).astimezone(_UTC).replace(tzinfo=None)
             sessions = [
                 s for s in all_sessions
-                if range_start <= s.start_time <= range_end
+                if rs <= s.start_time <= re_
             ]
             period_label = (
                 f"Custom Report — {range_start.strftime('%Y-%m-%d')} "
@@ -883,7 +936,7 @@ def build_report_sync(
             for s in exercise_sessions[-10:]:
                 rows.append([
                     Paragraph(s.id[:8], st["table_cell"]),
-                    Paragraph(s.start_time.strftime("%Y-%m-%d"), st["table_cell"]),
+                    Paragraph(_local(s.start_time).strftime("%Y-%m-%d"), st["table_cell"]),
                     Paragraph(s.exercise_type[:20], st["table_cell"]),
                     Paragraph(f"{s.accuracy_percentage:.1f}%", st["table_cell"]),
                     Paragraph(f"{s.average_rom:.1f}°", st["table_cell"]),
@@ -912,7 +965,7 @@ def build_report_sync(
                 result = {"target": "Target reached", "time": "Time up", "manual": "Stopped early"}.get(reason, reason)
                 rows.append([
                     Paragraph(s.id[:8], st["table_cell"]),
-                    Paragraph(s.start_time.strftime("%Y-%m-%d"), st["table_cell"]),
+                    Paragraph(_local(s.start_time).strftime("%Y-%m-%d"), st["table_cell"]),
                     Paragraph(game_label(sd.get("game_id"))[:20], st["table_cell"]),
                     Paragraph(str(game_steps(s)), st["table_cell"]),
                     Paragraph(f"{game_left_steps(s)} / {game_right_steps(s)}", st["table_cell"]),
@@ -1067,10 +1120,11 @@ def _session_notes(s: SessionModel, rs: dict, rep_joints: list, names: list) -> 
     return notes[:6]
 
 
-def build_session_report_sync(patient_id: str, session_id: str) -> str:
+def build_session_report_sync(patient_id: str, session_id: str, tz_name: str | None = None) -> str:
     """Detailed report for a single session — one game round or one
     exercise session, shown in full rather than averaged into a period
     report. Pure sync function, same executor-safety note as build_report_sync."""
+    _TZ.set(_resolve_tz(tz_name))
     with get_db() as db:
         p = db.query(Patient).filter(Patient.id == patient_id).first()
         if not p:
@@ -1102,7 +1156,7 @@ def build_session_report_sync(patient_id: str, session_id: str) -> str:
         story = [
             Paragraph("NovaMotion", st["title"]),
             Paragraph(
-                f"Session Report — {title_label}  ·  {s.start_time.strftime('%Y-%m-%d %H:%M')}  ·  {s.id}",
+                f"Session Report — {title_label}  ·  {_local(s.start_time).strftime('%Y-%m-%d %H:%M')}  ·  {s.id}",
                 st["subtitle"],
             ),
             Spacer(1, 14),

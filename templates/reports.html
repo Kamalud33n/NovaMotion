@@ -241,6 +241,9 @@
     let _dashData        = null; // global dashboard data
     let _activePeriod    = 'all';
     let _gameLabels      = {};   // game_id -> display label (from /api/games)
+    // Viewer's IANA timezone (e.g. Asia/Muscat) — sent with report downloads so
+    // the PDF shows times in the user's own country/timezone, DST included.
+    const userTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 
     // Boot
     document.addEventListener('DOMContentLoaded', async () => {
@@ -409,7 +412,7 @@
     async function downloadSessionReport(pid, sessionId) {
         showToast('Generating session report...', 'success');
         try {
-            const res = await fetch(`/api/reports/${pid}/session/${sessionId}`);
+            const res = await fetch(`/api/reports/${pid}/session/${sessionId}?tz=${encodeURIComponent(userTz)}`);
             if (!res.ok) {
                 let msg = `Report generation failed (${res.status})`;
                 try { msg = (await res.json()).detail || msg; } catch (_) {}
@@ -762,6 +765,7 @@
                 url += `&game_id=${encodeURIComponent(gid)}`;
                 fnameExtra = `_${gid}`;
             }
+            url += `&tz=${encodeURIComponent(userTz)}`;
             const res = await fetch(url);
             if (!res.ok) {
                 let msg = `Report generation failed (${res.status})`;

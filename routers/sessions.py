@@ -36,8 +36,9 @@ async def get_sessions(patient_id: str, me: CurrentUser = Depends(require_clinic
                 "session_id":          s.id,
                 "patient_id":          s.patient_id,
                 "exercise_type":       s.exercise_type,
-                "start_time":          s.start_time.isoformat(),
-                "end_time":            s.end_time.isoformat() if s.end_time else None,
+                # Stored as naive UTC — the trailing "Z" lets the browser localize it.
+                "start_time":          s.start_time.isoformat() + "Z",
+                "end_time":            s.end_time.isoformat() + "Z" if s.end_time else None,
                 "duration_seconds":    s.duration_seconds,
                 "total_reps":          s.total_reps,
                 "completed_reps":      s.completed_reps,
@@ -100,12 +101,16 @@ async def save_session(payload: Dict[str, Any], me: CurrentUser = Depends(requir
             # fromisoformat() can't parse directly (only 3.11+ supports it).
             if v.endswith("Z"):
                 v = v[:-1] + "+00:00"
-            return datetime.datetime.fromisoformat(v)
+            dt = datetime.datetime.fromisoformat(v)
+            # DB stores naive UTC: normalise any offset-aware value to UTC first.
+            if dt.tzinfo is not None:
+                dt = dt.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+            return dt
 
         sess = SessionModel(
             patient_id          = pid,
             exercise_type       = payload.get("exercise_type", "General Exercise"),
-            start_time          = _dt("start_time") or datetime.datetime.now(),
+            start_time          = _dt("start_time") or datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None),
             end_time            = _dt("end_time"),
             duration_seconds    = payload.get("duration_seconds", 0),
             total_reps          = payload.get("total_reps", 0),

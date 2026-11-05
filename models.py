@@ -1,4 +1,5 @@
 import uuid
+import datetime
 
 from sqlalchemy import (
     Column, String, Integer, Float,
@@ -9,6 +10,12 @@ from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 
 from database import Base
+
+
+# Naive-UTC 'now' — session / report timestamps are stored in UTC and converted
+# to the viewer's timezone only when displayed (see services/report_builder.py).
+def _utcnow() -> datetime.datetime:
+    return datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
 
 
 # ID generators 
@@ -68,7 +75,7 @@ class SessionModel(Base):
     id                  = Column(String(50), primary_key=True, default=new_session_id)
     patient_id          = Column(String(50), ForeignKey("patients.id"), nullable=False)
     exercise_type       = Column(String(100), nullable=False)
-    start_time          = Column(DateTime, default=func.now())
+    start_time          = Column(DateTime, default=_utcnow)
     end_time            = Column(DateTime, nullable=True)
     duration_seconds    = Column(Integer, nullable=True)
     total_reps          = Column(Integer, default=0)
@@ -122,7 +129,7 @@ class Report(Base):
     id             = Column(Integer, primary_key=True, autoincrement=True)
     patient_id     = Column(String(50), ForeignKey("patients.id"), nullable=False)
     report_type    = Column(String(50), nullable=False)
-    generated_date = Column(DateTime, default=func.now())
+    generated_date = Column(DateTime, default=_utcnow)
     file_path      = Column(String(200), nullable=True)
     report_data    = Column(JSON, nullable=True)
 

@@ -22,6 +22,7 @@ async def generate_report(
     end_date: str | None = None,
     exercise_type: str | None = None,
     game_id: str | None = None,
+    tz: str | None = None,      # viewer's IANA timezone, e.g. "Asia/Muscat" (invalid/missing -> UTC)
     me: CurrentUser = Depends(require_clinical),
 ):
     # Pre-check so the user gets a clean JSON error instead of a raw 404
@@ -60,7 +61,7 @@ async def generate_report(
     loop = asyncio.get_event_loop()
     filepath = await loop.run_in_executor(
         None, build_report_sync, patient_id, report_type, range_start, range_end,
-        exercise_type, game_id,
+        exercise_type, game_id, tz,
     )
 
     fname_suffix = (
@@ -79,7 +80,12 @@ async def generate_report(
 
 
 @router.get("/api/reports/{patient_id}/session/{session_id}")
-async def generate_session_report(patient_id: str, session_id: str, me: CurrentUser = Depends(require_clinical)):
+async def generate_session_report(
+    patient_id: str,
+    session_id: str,
+    tz: str | None = None,      # viewer's IANA timezone (invalid/missing -> UTC)
+    me: CurrentUser = Depends(require_clinical),
+):
     """Single-session report — full detail on one exercise session or one
     game round, instead of a period average. Same executor pattern as the
     period report above so PDF generation never blocks the event loop."""
@@ -87,7 +93,7 @@ async def generate_session_report(patient_id: str, session_id: str, me: CurrentU
         get_owned_patient(db, patient_id, me)
     loop = asyncio.get_event_loop()
     filepath = await loop.run_in_executor(
-        None, build_session_report_sync, patient_id, session_id,
+        None, build_session_report_sync, patient_id, session_id, tz,
     )
     return FileResponse(
         filepath,
@@ -112,7 +118,7 @@ async def report_history(patient_id: str, me: CurrentUser = Depends(require_clin
             out.append({
                 "id":             r.id,
                 "report_type":    r.report_type,
-                "generated_date": r.generated_date.isoformat(),
+                "generated_date": r.generated_date.isoformat() + "Z",   # stored as naive UTC
                 "available":      bool(r.file_path and os.path.exists(r.file_path)),
                 # Narrows an otherwise-generic "weekly"/"monthly"/"session"
                 # label — e.g. {"exercise_type": "Shoulder Flexion"},
