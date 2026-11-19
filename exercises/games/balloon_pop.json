@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "id": "balloon_pop",
+  "name": "Balloon Pop",
+  "legacy_names": [
+    "Game: Balloon Pop",
+    "Game: balloon_pop"
+  ],
+  "description": "Shoulder rehab - raise your arm to the side or forward to touch and pop the balloons.",
+  "muscles": [
+    "Deltoids (anterior and middle)",
+    "Supraspinatus",
+    "Trapezius (assist)"
+  ],
+  "category": "game",
+  "support": "supported",
+  "movement_tags": [
+    "reach",
+    "abduction",
+    "flexion_extension"
+  ],
+  "tracker": "pose",
+  "camera_view": "front",
+  "start_position": "standing",
+  "sides": [
+    "left",
+    "right",
+    "both"
+  ],
+  "joints": [],
+  "rep_detection": {
+    "method": "engine"
+  },
+  "cues": [],
+  "required_landmarks": [
+    "left_shoulder",
+    "right_shoulder",
+    "left_elbow",
+    "right_elbow",
+    "left_wrist",
+    "right_wrist",
+    "left_hip",
+    "right_hip"
+  ],
+  "visibility": {
+    "min_visibility": 0.3,
+    "rule": "majority"
+  },
+  "baseline": {
+    "file": null
+  },
+  "session": {
+    "target_reps": 10,
+    "time_limit_s": 0
+  },
+  "game": {
+    "engine": "balloon_pop",
+    "target_metric": "reps",
+    "target_label": "Target Reps",
+    "target_default": 10
+  },
+  "limitations": [
+    "Game logic lives in code (game/balloon_pop/worker.py); only its settings are config.",
+    "Choose the arm and the movement (side / forward / mixed) before starting.",
+    "Stand in front of the camera with the whole upper body and hips in view.",
+    "Not clinically validated; use as guidance only."
+  ]
+}

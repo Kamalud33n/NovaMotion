@@ -106,10 +106,21 @@ def calculate_improvement(sessions: list) -> float:
     return max(-100.0, min(100.0, ((last - first) / first) * 100))
 
 
+def _iso_utc(dt):
+    from services.timeutil import iso_utc
+    return iso_utc(dt)
+
+
+def _display_name(exercise_type):
+    from exercises.registry import display_name
+    return display_name(exercise_type)
+
+
 def session_summary(s: SessionModel) -> dict:
     return {
         "session_id":          s.id,
         "exercise_type":       s.exercise_type,
+        "exercise_name":       _display_name(s.exercise_type),   # today's name (renamed / merged ones)
         "duration":            s.duration_seconds,
         "total_reps":          s.total_reps,
         "completed_reps":      s.completed_reps,
@@ -121,12 +132,18 @@ def session_summary(s: SessionModel) -> dict:
         "fatigue":             s.fatigue_estimation,
         "recovery_score":      s.recovery_score,
         "incorrect_movements": s.incorrect_movements,
-        "date":                s.start_time.strftime("%Y-%m-%d %H:%M"),
+        "date":                _iso_utc(s.start_time),       # UTC 'Z': the browser shows local time
         "is_game_session":     is_game_session(s),
         "game_id":             game_id_of(s),
         "game_result":         game_result_line(s),   # "" for exercise sessions
         "steps":               game_steps(s) if is_game_session(s) and not is_balloon_session(s) else None,
+        "recorded":            _has_recording(s),     # movement kept -> replay on /review
     }
+
+
+def _has_recording(s: SessionModel) -> bool:
+    rec = (s.session_data or {}).get("recording")
+    return bool(isinstance(rec, dict) and rec.get("recording_id") and not rec.get("deleted"))
 
 # ── Per-game helpers ─────────────────────────────────────────────────────
 # Each game stores its own metrics under session_data (see the game's

@@ -4,6 +4,7 @@ Per-patient progress over time, grouped per exercise and per game.
 from typing import Callable, Optional
 
 from game.registry import get_game
+from services.timeutil import iso_utc
 from services.helpers import (
     split_sessions, game_id_of, is_balloon_session, balloon_stats,
     game_steps, game_final_score,
@@ -86,10 +87,14 @@ def _group(name: str, label: str, kind: str, game_id: Optional[str],
 
     series = []
     for s in sessions:
+        sd = s.session_data or {}
+        rec = sd.get("recording")
         series.append({
             "session_id": s.id,
-            "date":       s.start_time.isoformat(),
+            "date":       iso_utc(s.start_time),
             "metrics":    {k: _round(get(s)) for k, _l, _u, _h, get in metrics},
+            # keypoint recording kept -> the session can be replayed on /review
+            "recorded":   bool(isinstance(rec, dict) and rec.get("recording_id") and not rec.get("deleted")),
         })
 
     change = {}
@@ -123,21 +128,42 @@ def _group(name: str, label: str, kind: str, game_id: Optional[str],
     }
 
 
-def build_progress(sessions: list) -> dict:
-    """{"exercises": [...], "games": [...]} — one entry per exercise type and
-    per game the patient has sessions for, most-practised first."""
+def _exercise_key(exercise_type: str):
+    """(key, label): sessions saved under an old name (legacy_names in the exercise
+    config) are grouped with the exercise they belong to now."""
+    try:
+        from exercises.registry import get_registry
+        cfg = get_registry().find(exercise_type or "")
+    except Exception:
+        cfg = None
+    if cfg:
+        return cfg["id"], cfg["name"]
+    return exercise_type or "Unknown", exercise_type or "Unknown"
+
+
+def build_progress(sessions: list, match_by_session: Optional[dict] = None) -> dict:
+    """{"exercises": [...], "games": [...]} — one entry per exercise and per game
+    the patient has sessions for, most-practised first. match_by_session
+    {session_id: 0-100} adds the baseline match metric (Stage 6) when known."""
     exercise_sessions, game_sessions = split_sessions(sessions)
+    match_by_session = match_by_session or {}
 
     by_ex: dict = {}
+    labels: dict = {}
     for s in exercise_sessions:
-        by_ex.setdefault(s.exercise_type or "Unknown", []).append(s)
+        key, label = _exercise_key(s.exercise_type)
+        labels[key] = label
+        by_ex.setdefault(key, []).append(s)
 
     by_game: dict = {}
     for s in game_sessions:
         by_game.setdefault(game_id_of(s) or "unknown", []).append(s)
 
+    ex_metrics = EXERCISE_METRICS[:1] + [
+        ("match", "Baseline match", "%", True, lambda s: _num(match_by_session.get(s.id))),
+    ] + EXERCISE_METRICS[1:]
     exercises = [
-        _group(name, name, "exercise", None, ss, EXERCISE_METRICS)
+        _group(name, labels[name], "exercise", None, ss, ex_metrics)
         for name, ss in by_ex.items()
     ]
     games = []

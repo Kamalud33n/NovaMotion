@@ -1,0 +1,175 @@
+{
+  "schema_version": 1,
+  "id": "squat",
+  "name": "Squat (Quadriceps & Glutes)",
+  "legacy_names": [
+    "Squat (Quadriceps & Glutes)",
+    "Squat"
+  ],
+  "description": "Bend both knees and hips as if sitting back, then stand up. Measured as the hip-knee-ankle angle.",
+  "muscles": [
+    "Quadriceps",
+    "Gluteus maximus",
+    "Hamstrings (assist)"
+  ],
+  "category": "lower_body",
+  "support": "supported",
+  "movement_tags": [
+    "squat"
+  ],
+  "tracker": "pose",
+  "camera_view": "side",
+  "start_position": "standing",
+  "sides": [
+    "both"
+  ],
+  "joints": [
+    {
+      "id": "knee",
+      "label": "Knee",
+      "primary": true,
+      "points": {
+        "left": [
+          "left_hip",
+          "left_knee",
+          "left_ankle"
+        ],
+        "right": [
+          "right_hip",
+          "right_knee",
+          "right_ankle"
+        ]
+      },
+      "plane": "image_2d",
+      "rom": {
+        "transform": "inverted"
+      }
+    },
+    {
+      "id": "trunk",
+      "label": "Trunk lean",
+      "primary": false,
+      "points": {
+        "center": [
+          "pelvis_center",
+          "neck_base"
+        ]
+      },
+      "reference": "vertical",
+      "plane": "image_2d",
+      "rom": {
+        "transform": "raw"
+      }
+    }
+  ],
+  "rep_detection": {
+    "method": "peak_valley",
+    "signal": "primary_rom",
+    "smoothing_window": 3,
+    "peak_pct": 0.8,
+    "valley_pct": 0.55,
+    "drop_pct": 0.35,
+    "hysteresis_deg": 0,
+    "min_rep_duration_s": 0,
+    "max_rep_duration_s": null,
+    "attempt_start_pct": 0.15,
+    "attempt_rest_pct": 0.08,
+    "incomplete_min_pct": 0.3
+  },
+  "targets": {
+    "rom_deg": {
+      "default": 70,
+      "min": 20,
+      "max": 120
+    },
+    "tolerance_pct": 0.1,
+    "label": "Squat depth"
+  },
+  "scoring": {
+    "weights": {
+      "range": 0.42,
+      "stability": 0.14,
+      "smoothness": 0.14,
+      "dtw": 0.3
+    }
+  },
+  "cues": [
+    {
+      "id": "raise_higher",
+      "group": "rep_feedback",
+      "when": {
+        "metric": "rom_pct",
+        "op": "<",
+        "value": 90,
+        "phase": "rep_end"
+      },
+      "message": "Go a little deeper",
+      "cooldown_s": 0,
+      "severity": "info"
+    },
+    {
+      "id": "keep_steady",
+      "group": "rep_feedback",
+      "when": {
+        "metric": "stability",
+        "op": "<",
+        "value": 70,
+        "phase": "rep_end"
+      },
+      "message": "Keep body steady",
+      "cooldown_s": 0,
+      "severity": "info"
+    },
+    {
+      "id": "move_smoother",
+      "group": "rep_feedback",
+      "when": {
+        "metric": "smoothness",
+        "op": "<",
+        "value": 70,
+        "phase": "rep_end"
+      },
+      "message": "Move smoother",
+      "cooldown_s": 0,
+      "severity": "info"
+    },
+    {
+      "id": "chest_up",
+      "group": "posture",
+      "message": "Keep your chest up",
+      "cooldown_s": 8,
+      "severity": "warn",
+      "when": {
+        "metric": "angle:trunk",
+        "op": ">",
+        "value": 50,
+        "phase": "any",
+        "for_s": 1.0
+      }
+    }
+  ],
+  "required_landmarks": [
+    "left_hip",
+    "right_hip",
+    "left_knee",
+    "right_knee",
+    "left_ankle",
+    "right_ankle"
+  ],
+  "visibility": {
+    "min_visibility": 0.3,
+    "rule": "majority"
+  },
+  "baseline": {
+    "file": null
+  },
+  "session": {
+    "target_reps": 10,
+    "time_limit_s": 60
+  },
+  "limitations": [
+    "Angles are measured in the 2D camera image, so movement toward or away from the camera reads smaller than it is.",
+    "Film from the side. Some forward lean is normal; the cue only fires above 50 degrees.",
+    "Not clinically validated; use as guidance only."
+  ]
+}

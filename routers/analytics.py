@@ -1,21 +1,23 @@
 import datetime
 from typing import Optional
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
 from database import get_db
-from models import SessionModel
+from models import ExerciseResult, SessionModel
 from services.auth.deps import CurrentUser, require_clinical
 from services.helpers import calculate_recovery_score, session_summary, split_sessions, game_steps
 from services.ownership import get_owned_patient, owned_sessions
 from services.progress import build_progress
+from services.timeutil import iso_utc, local_day_start_utc, local_today, to_local, to_utc_naive, utc_now, viewer_zone
 
 router = APIRouter()
 
 
 @router.get("/api/analytics")
-async def analytics(patient_id: Optional[str] = None, me: CurrentUser = Depends(require_clinical)):
+async def analytics(request: Request, patient_id: Optional[str] = None, me: CurrentUser = Depends(require_clinical)):
+    zone = viewer_zone(request)
     with get_db() as db:
         q = owned_sessions(db, me)
         if patient_id:
@@ -23,18 +25,15 @@ async def analytics(patient_id: Optional[str] = None, me: CurrentUser = Depends(
             q = q.filter(SessionModel.patient_id == patient_id)
         sessions = q.order_by(SessionModel.start_time).all()
 
-        today      = datetime.date.today()
+        today      = local_today(zone)
         yesterday  = today - datetime.timedelta(days=1)
 
         def _day_range(d):
-            return (
-                datetime.datetime.combine(d, datetime.time.min),
-                datetime.datetime.combine(d, datetime.time.max),
-            )
+            return (local_day_start_utc(d, zone), local_day_start_utc(d + datetime.timedelta(days=1), zone))
 
         def _bucket(d):
             lo, hi = _day_range(d)
-            return [s for s in sessions if lo <= s.start_time <= hi]
+            return [s for s in sessions if lo <= s.start_time < hi]
 
         def _summary(bucket):
             # Exercise-quality metrics (accuracy/ROM/stability/balance) are
@@ -106,7 +105,14 @@ async def patient_progress(patient_id: str, me: CurrentUser = Depends(require_cl
             .order_by(SessionModel.start_time)
             .all()
         )
-        result = build_progress(sessions)
+        ids = [x.id for x in sessions]
+        scores: dict = {}
+        if ids:
+            for r in (db.query(ExerciseResult)
+                      .filter(ExerciseResult.session_id.in_(ids), ExerciseResult.dtw_score.isnot(None))):
+                scores.setdefault(r.session_id, []).append(r.dtw_score)
+        match = {sid: round(sum(v) / len(v), 1) for sid, v in scores.items()}
+        result = build_progress(sessions, match)
         result["patient"] = {"id": patient.id, "name": patient.name}
         result["total_sessions"] = len(sessions)
         return JSONResponse(result)

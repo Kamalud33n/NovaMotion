@@ -1,5 +1,6 @@
 import asyncio
 import datetime
+from services.timeutil import utc_now
 
 from fastapi import Depends, FastAPI
 from fastapi.staticfiles import StaticFiles
@@ -11,7 +12,7 @@ from models import Patient, SessionModel, JointAngle, Setting
 from config import MEDIAPIPE_READY  # for /api/health mediapipe_ready flag
 from services import mjpeg_camera
 
-from routers import admin, analytics, auth, camera, dashboard, export, labels, pages, patients, recordings, reports, sessions, tickets
+from routers import admin, analytics, auth, baselines, camera, dashboard, exercises, export, labels, pages, patients, recordings, reports, sessions, tickets
 from registration_otp.routes import router as registration_otp_router
 from services.app_config import app_settings
 from services.auth.bootstrap import seed_admin
@@ -49,6 +50,8 @@ app.include_router(pages.router)
 app.include_router(patients.router,  dependencies=clinical)
 app.include_router(sessions.router,  dependencies=clinical)
 app.include_router(recordings.router, dependencies=clinical)
+app.include_router(exercises.router,  dependencies=clinical)
+app.include_router(baselines.router,  dependencies=clinical)
 app.include_router(labels.router,     dependencies=clinical)
 app.include_router(dashboard.router, dependencies=clinical)
 app.include_router(analytics.router, dependencies=clinical)
@@ -148,7 +151,7 @@ async def seed():
                 sess = SessionModel(
                     patient_id          = p.id,
                     exercise_type       = exercises[i % len(exercises)],
-                    start_time          = datetime.datetime.now() - datetime.timedelta(days=days_ago),
+                    start_time          = utc_now() - datetime.timedelta(days=days_ago),   # stored in UTC
                     duration_seconds    = 240 + (i * 30),
                     total_reps          = total_reps,
                     completed_reps      = completed_reps,

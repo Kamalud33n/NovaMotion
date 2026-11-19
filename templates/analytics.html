@@ -3,525 +3,244 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Analytics - NovaMotion</title>
+    <title>Progress - {{ app_name }}</title>
     <link rel="stylesheet" href="/static/style.css?v=2">
+    <link rel="stylesheet" href="/static/pro.css?v=5">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <script src="/static/chart.umd.min.js"></script>
     <style>
-        .compare-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-            gap: 16px;
-            margin-bottom: 20px;
-        }
-        .compare-card {
-            padding: 18px;
-            border-radius: 14px;
-        }
-        .compare-card .metric-label {
-            font-size: 12px;
-            color: var(--text-light);
-            text-transform: uppercase;
-            letter-spacing: .04em;
-            margin-bottom: 8px;
-        }
-        .compare-card .metric-row {
-            display: flex;
-            align-items: baseline;
-            gap: 10px;
-            flex-wrap: wrap;
-        }
-        .compare-card .metric-today {
-            font-size: 26px;
-            font-weight: 700;
-        }
-        .compare-card .metric-yesterday {
-            font-size: 13px;
-            color: var(--text-light);
-        }
-        .delta-pill {
-            display: inline-flex;
-            align-items: center;
-            gap: 4px;
-            font-size: 12px;
-            font-weight: 600;
-            padding: 3px 9px;
-            border-radius: 999px;
-            margin-top: 8px;
-        }
-        .delta-up   { background: rgba(29,138,109,0.12);  color: #2e7d32; }
-        .delta-down { background: rgba(244,67,54,0.12);  color: #c62828; }
-        .delta-flat { background: rgba(158,158,158,0.12); color: #616161; }
-        .canvas-wrapper-lg {
-            position: relative;
-            width: 100%;
-            height: 260px;
-        }
-        .canvas-wrapper-lg canvas {
-            position: absolute !important;
-            top: 0; left: 0;
-            width: 100% !important;
-            height: 100% !important;
-        }
-        @media (max-width: 768px) {
-            .canvas-wrapper-lg { height: 200px; }
-        }
-        .no-data-msg {
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            height: 100%;
-            color: var(--text-light);
-            font-size: 14px;
-            gap: 8px;
-            padding: 24px;
-        }
-        .no-data-msg i { font-size: 32px; }
-        .session-mini-table { width: 100%; border-collapse: collapse; font-size: 13px; }
-        .session-mini-table th, .session-mini-table td {
-            padding: 8px 10px; text-align: left; border-bottom: 1px solid rgba(0,0,0,0.06);
-        }
-        .session-mini-table th { color: var(--text-light); font-weight: 600; font-size: 11px; text-transform: uppercase; }
-        /* Patient Progress */
-        .prog-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
-        .prog-chip {
-            border: 1px solid rgba(0,0,0,0.12); background: transparent; color: var(--text-secondary);
-            padding: 6px 12px; border-radius: 999px; font-size: 13px; font-weight: 500; cursor: pointer;
-            font-family: inherit;
-        }
-        .prog-chip:hover { border-color: #1D8A6D; }
-        .prog-chip.active { background: #1D8A6D; border-color: #1D8A6D; color: #fff; }
-        .prog-chip small { opacity: .75; margin-left: 4px; }
-        .prog-note { font-size: 13px; color: var(--text-light); margin: 0 0 14px; }
-        .prog-note.warn { color: #a8782e; }
-        .compare-card.clickable { cursor: pointer; }
-        .compare-card.selected { outline: 2px solid #1D8A6D; }
+        .pg-filters { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; max-width: 100%; }
+        .pg-delta { font-size: 12.5px; margin-top: 4px; font-weight: 500; }
+        .pg-delta.up { color: var(--dark-green); }
+        .pg-delta.down { color: #a63a2b; }
+        .pg-delta.flat { color: var(--text-light); }
+        .pg-chart { position: relative; height: 280px; }
     </style>
 </head>
 <body>
     <div class="app-container">
-        <!-- Sidebar -->
-        <aside class="sidebar glass-effect">
-            <div class="sidebar-header">
-                <div class="logo-container">
-                    <img class="logo-icon" src="/assets/logo.png?v=2" alt="MedNova logo" width="44" height="44">
-                    <div class="logo-text">
-                        <span class="logo-title">MedNova</span>
-                        <span class="logo-subtitle">Therapy System</span>
-                    </div>
-                </div>
-            </div>
-            <nav class="sidebar-nav">
-                <a href="/dashboard" class="nav-item"><i class="fas fa-th-large"></i><span>Dashboard</span></a>
-                <a href="/patients"  class="nav-item"><i class="fas fa-users"></i><span>Patients</span></a>
-                <a href="/session"   class="nav-item"><i class="fas fa-video"></i><span>Start Session</span></a>
-                <a href="/reports"   class="nav-item"><i class="fas fa-file-alt"></i><span>Reports</span></a>
-                <a href="/analytics" class="nav-item active"><i class="fas fa-chart-line"></i><span>Analysis</span></a>
-                <a href="/settings"        class="nav-item"><i class="fas fa-cog"></i><span>Settings</span></a>
-            </nav>
-            <div class="sidebar-footer">
-                <div class="status-indicator">
-                    <span class="status-dot online"></span>
-                    <span class="status-text">System Online</span>
-                </div>
-            </div>
-        </aside>
+        {% include "partials/sidebar.html" %}
 
-        <!-- Main Content -->
         <main class="main-content">
             <header class="top-bar glass-effect">
                 <div class="top-bar-left">
-                    <button class="menu-toggle" id="menuToggle"><i class="fas fa-bars"></i></button>
+                    <button class="menu-toggle" id="menuToggle" aria-label="Menu"><i class="fas fa-bars"></i></button>
                     <div class="breadcrumb">
                         <span>Home</span>
                         <i class="fas fa-chevron-right"></i>
-                        <span class="active">Analysis</span>
+                        <span class="active">Progress</span>
                     </div>
                 </div>
                 <div class="top-bar-right">
-                    <div class="status-badge">
-                        <span class="badge-dot"></span>
-                        <span>AI Ready</span>
-                    </div>
-                    <button class="logout-btn" onclick="handleLogout()">
+                    <button class="logout-btn" onclick="handleLogout()" title="Sign out" aria-label="Sign out">
                         <i class="fas fa-sign-out-alt"></i>
                     </button>
                 </div>
             </header>
 
-            <div class="content-area">
-
-                <div class="reports-header">
-                    <div class="header-left">
-                        <h2>Today vs Yesterday</h2>
-                        <p class="header-subtitle">Compare today's performance against the previous day</p>
+            <div class="content-area pro-page">
+                <div class="pro-head">
+                    <div>
+                        <h2>Progress</h2>
+                        <div class="pro-sub">One patient, one exercise at a time: first session compared with the latest.</div>
                     </div>
-                    <div class="header-right">
-                        <div class="report-filters">
-                            <select id="analyticsPatientSelect" class="glass-select" onchange="loadAnalytics()">
-                                <option value="">All Patients</option>
-                            </select>
-                            <button class="btn-secondary" onclick="loadAnalytics()">
-                                <i class="fas fa-sync"></i> Refresh
-                            </button>
+                    <div class="pg-filters">
+                        <div class="pro-field">
+                            <label for="patientSel">Patient</label>
+                            <select id="patientSel"><option value="">Select a patient…</option></select>
+                        </div>
+                        <div class="pro-field">
+                            <label for="exerciseSel">Exercise</label>
+                            <select id="exerciseSel" disabled><option value="">–</option></select>
                         </div>
                     </div>
                 </div>
 
-                <!-- Comparison cards -->
-                <div class="compare-grid" id="compareGrid">
-                    <div class="no-data-msg" style="grid-column:1/-1"><i class="fas fa-spinner fa-spin"></i><span>Loading...</span></div>
+                <div id="emptyState" class="pro-panel">
+                    <div class="pro-empty"><i class="fas fa-chart-line"></i>Select a patient to see their progress.</div>
                 </div>
 
-                <!-- 7-day trend -->
-                <div class="chart-container glass-effect animate-slide-up">
-                    <div class="chart-header">
-                        <h3>Last 7 Days Trend</h3>
-                    </div>
-                    <div class="canvas-wrapper-lg">
-                        <canvas id="trendChart"></canvas>
+                <div id="detail" hidden>
+                    <div class="pro-page">
+                        <div class="pro-kpis" id="kpis"></div>
+
+                        <section class="pro-panel">
+                            <div class="pro-panel-head">
+                                <h3 id="chartTitle">Trend</h3>
+                                <div class="pro-seg" id="metricSeg" role="tablist"></div>
+                            </div>
+                            <div class="pro-panel-body"><div class="pg-chart"><canvas id="trendChart"></canvas></div></div>
+                        </section>
+
+                        <section class="pro-panel">
+                            <div class="pro-panel-head">
+                                <h3>Sessions</h3>
+                                <span class="pro-hint" id="sessionsHint"></span>
+                            </div>
+                            <div class="pro-table-wrap">
+                                <table class="pro-table">
+                                    <thead id="histHead"></thead>
+                                    <tbody id="histBody"></tbody>
+                                </table>
+                            </div>
+                        </section>
                     </div>
                 </div>
-
-                <!-- Patient progress (per exercise / per game, first vs latest session) -->
-                <div class="chart-container glass-effect animate-slide-up" id="progressCard">
-                    <div class="chart-header">
-                        <h3>Patient Progress</h3>
-                    </div>
-                    <div id="progressBody">
-                        <div class="no-data-msg"><i class="fas fa-user"></i><span>Select a patient above to see their progress</span></div>
-                    </div>
-                </div>
-
-                <!-- Today's sessions -->
-                <div class="report-history glass-effect animate-slide-up">
-                    <div class="section-header">
-                        <h3>Today's Sessions</h3>
-                    </div>
-                    <div class="table-container">
-                        <table class="session-mini-table" id="todaySessionsTable">
-                            <thead>
-                                <tr><th>Time</th><th>Exercise</th><th>Accuracy</th><th>ROM</th><th>Stability</th><th>Reps</th></tr>
-                            </thead>
-                            <tbody id="todaySessionsBody">
-                                <tr><td colspan="6" class="text-center">Loading...</td></tr>
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-
-                <!-- Yesterday's sessions -->
-                <div class="report-history glass-effect animate-slide-up">
-                    <div class="section-header">
-                        <h3>Yesterday's Sessions</h3>
-                    </div>
-                    <div class="table-container">
-                        <table class="session-mini-table" id="yesterdaySessionsTable">
-                            <thead>
-                                <tr><th>Time</th><th>Exercise</th><th>Accuracy</th><th>ROM</th><th>Stability</th><th>Reps</th></tr>
-                            </thead>
-                            <tbody id="yesterdaySessionsBody">
-                                <tr><td colspan="6" class="text-center">Loading...</td></tr>
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-
             </div>
         </main>
     </div>
 
     <script src="/static/app.js"></script>
     <script>
-    let _trendChart = null;
+    const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    let _data = null, _group = null, _metric = null, _chart = null;
 
     document.addEventListener('DOMContentLoaded', async () => {
         document.getElementById('menuToggle')?.addEventListener('click', () =>
             document.querySelector('.sidebar').classList.toggle('active'));
+        document.getElementById('patientSel').addEventListener('change', e => loadPatient(e.target.value));
+        document.getElementById('exerciseSel').addEventListener('change', e => selectGroup(e.target.value));
 
-        await loadPatientsDropdown();
-        loadAnalytics();
+        const sel = document.getElementById('patientSel');
+        try {
+            const patients = await (await fetch('/api/patients', { credentials: 'same-origin' })).json();
+            patients.forEach(p => sel.add(new Option(p.name, p.id)));
+        } catch (e) { /* the empty state stays */ }
+        const want = new URLSearchParams(location.search).get('patient');
+        if (want && [...sel.options].some(o => o.value === want)) { sel.value = want; loadPatient(want); }
     });
 
-    async function loadPatientsDropdown() {
+    function groupKey(g) { return g.kind + ':' + g.name; }
+
+    async function loadPatient(pid) {
+        const exSel = document.getElementById('exerciseSel');
+        exSel.innerHTML = '<option value="">–</option>'; exSel.disabled = true;
+        show(false, 'Select a patient to see their progress.');
+        if (!pid) return;
+        history.replaceState(null, '', '/analytics?patient=' + encodeURIComponent(pid));
         try {
-            const patients = await (await fetch('/api/patients')).json();
-            const sel = document.getElementById('analyticsPatientSelect');
-            patients.forEach(p => {
-                const o = document.createElement('option');
-                o.value = p.id;
-                o.textContent = p.name;
-                sel.appendChild(o);
-            });
-        } catch (e) { console.error('loadPatientsDropdown:', e); }
-    }
-
-    async function loadAnalytics() {
-        const pid = document.getElementById('analyticsPatientSelect').value;
-        const url = pid ? `/api/analytics?patient_id=${pid}` : '/api/analytics';
-        loadProgress(pid);   // independent of the today-vs-yesterday request
-
-        document.getElementById('compareGrid').innerHTML =
-            '<div class="no-data-msg" style="grid-column:1/-1"><i class="fas fa-spinner fa-spin"></i><span>Loading...</span></div>';
-
-        try {
-            const res = await fetch(url);
-            if (!res.ok) throw new Error(`HTTP ${res.status}`);
-            const data = await res.json();
-
-            renderCompareCards(data);
-            renderTrendChart(data.trend || []);
-            renderSessionsTable('todaySessionsBody', data.today_sessions || []);
-            renderSessionsTable('yesterdaySessionsBody', data.yesterday_sessions || []);
-        } catch (e) {
-            console.error('loadAnalytics:', e);
-            document.getElementById('compareGrid').innerHTML =
-                '<div class="no-data-msg" style="grid-column:1/-1;color:var(--medical-green)"><i class="fas fa-exclamation-circle" style="color:#D9503E"></i><span style="color:var(--text-secondary)">Failed to load analytics</span></div>';
+            const r = await fetch(`/api/analytics/progress/${encodeURIComponent(pid)}`, { credentials: 'same-origin' });
+            if (!r.ok) throw new Error(r.status);
+            _data = await r.json();
+        } catch (e) { show(false, 'Could not load progress for this patient.'); return; }
+        const groups = [..._data.exercises, ..._data.games];
+        if (!groups.length) { show(false, 'No sessions yet for this patient.'); return; }
+        exSel.innerHTML = '';
+        if (_data.exercises.length) {
+            const og = document.createElement('optgroup'); og.label = 'Exercises';
+            _data.exercises.forEach(g => og.appendChild(new Option(`${g.label} (${g.sessions})`, groupKey(g))));
+            exSel.appendChild(og);
         }
-    }
-
-    const METRICS = [
-        { key: 'sessions',       label: 'Sessions',       fmt: v => v, suffix: '' },
-        { key: 'total_reps',     label: 'Total Reps',     fmt: v => v, suffix: '' },
-        { key: 'avg_accuracy',   label: 'Avg Accuracy',   fmt: v => v, suffix: '%' },
-        { key: 'avg_rom',        label: 'Avg ROM',        fmt: v => v, suffix: '°' },
-        { key: 'avg_stability',  label: 'Avg Stability',  fmt: v => v, suffix: '%' },
-        { key: 'recovery_score', label: 'Recovery Score', fmt: v => v, suffix: '%' },
-    ];
-
-    function renderCompareCards(data) {
-        const today = data.today || {};
-        const yest  = data.yesterday || {};
-        const deltas = data.deltas || {};
-
-        document.getElementById('compareGrid').innerHTML = METRICS.map(m => {
-            const tVal = today[m.key] ?? 0;
-            const yVal = yest[m.key] ?? 0;
-            const d    = deltas[m.key];
-
-            let pillClass = 'delta-flat', pillIcon = 'fa-minus', pillText = 'No change';
-            if (d != null) {
-                if (d > 0)      { pillClass = 'delta-up';   pillIcon = 'fa-arrow-up';   pillText = `+${d}% vs yesterday`; }
-                else if (d < 0) { pillClass = 'delta-down'; pillIcon = 'fa-arrow-down'; pillText = `${d}% vs yesterday`; }
-                else            { pillText = 'No change vs yesterday'; }
-            } else {
-                pillText = 'No data yesterday';
-            }
-
-            return `
-                <div class="compare-card glass-effect animate-slide-up">
-                    <div class="metric-label">${m.label}</div>
-                    <div class="metric-row">
-                        <span class="metric-today">${m.fmt(tVal)}${m.suffix}</span>
-                        <span class="metric-yesterday">yesterday: ${m.fmt(yVal)}${m.suffix}</span>
-                    </div>
-                    <div class="delta-pill ${pillClass}"><i class="fas ${pillIcon}"></i>${pillText}</div>
-                </div>`;
-        }).join('');
-    }
-
-    function renderTrendChart(trend) {
-        const labels  = trend.map(t => t.date.slice(5));
-        const accData = trend.map(t => t.avg_accuracy);
-        const romData = trend.map(t => t.avg_rom);
-        const stabData= trend.map(t => t.avg_stability);
-
-        if (_trendChart) {
-            _trendChart.data.labels = labels;
-            _trendChart.data.datasets[0].data = accData;
-            _trendChart.data.datasets[1].data = romData;
-            _trendChart.data.datasets[2].data = stabData;
-            _trendChart.update();
-            return;
+        if (_data.games.length) {
+            const og = document.createElement('optgroup'); og.label = 'Games';
+            _data.games.forEach(g => og.appendChild(new Option(`${g.label} (${g.sessions})`, groupKey(g))));
+            exSel.appendChild(og);
         }
+        exSel.disabled = false;
+        selectGroup(groupKey(groups[0]));
+    }
 
-        const ctx = document.getElementById('trendChart').getContext('2d');
-        _trendChart = new Chart(ctx, {
-            type: 'line',
-            data: {
-                labels,
-                datasets: [
-                    { label:'Accuracy %',  data:accData,  borderColor:'#1D8A6D', backgroundColor:'rgba(29,138,109,0.1)',
-                      tension:0.4, fill:true, borderWidth:2, pointRadius:4 },
-                    { label:'ROM °',       data:romData,  borderColor:'#3E6FD9', backgroundColor:'rgba(59,91,165,0.1)',
-                      tension:0.4, fill:true, borderWidth:2, pointRadius:4 },
-                    { label:'Stability %', data:stabData, borderColor:'#D68F35', backgroundColor:'rgba(168,120,46,0.1)',
-                      tension:0.4, fill:true, borderWidth:2, pointRadius:4 },
-                ]
-            },
-            options: {
-                responsive: true, maintainAspectRatio: false,
-                plugins: { legend: { display:true, position:'top',
-                    labels:{ usePointStyle:true, pointStyle:'circle', padding:18, font:{size:12} } } },
-                scales: {
-                    y: { beginAtZero:true, max:100, grid:{color:'rgba(0,0,0,0.04)'} },
-                    x: { grid:{display:false} }
-                },
-                interaction: { intersect:false, mode:'index' }
+    function show(on, msg) {
+        document.getElementById('detail').hidden = !on;
+        const e = document.getElementById('emptyState');
+        e.hidden = on;
+        if (msg) e.innerHTML = `<div class="pro-empty"><i class="fas fa-chart-line"></i>${esc(msg)}</div>`;
+    }
+
+    function fmt(v, unit) {
+        if (v == null) return '–';
+        const n = Math.abs(v) >= 10 || Number.isInteger(v) ? Math.round(v) : Math.round(v * 10) / 10;
+        return n + (unit || '');
+    }
+
+    function selectGroup(key) {
+        _group = [..._data.exercises, ..._data.games].find(g => groupKey(g) === key);
+        if (!_group) return;
+        document.getElementById('exerciseSel').value = key;
+        show(true);
+        const metrics = _group.metrics;
+        _metric = (metrics.find(m => m.key === 'accuracy') || metrics.find(m => m.key === 'pop_rate') || metrics[0] || {}).key;
+        renderKpis(); renderSeg(); renderChart(); renderTable();
+    }
+
+    function renderKpis() {
+        const g = _group;
+        const first = g.first_date ? new Date(g.first_date).toLocaleDateString() : '–';
+        const tiles = [`<div class="pro-kpi"><div class="pro-kpi-icon"><i class="fas fa-calendar-check"></i></div><div>
+            <div class="pro-kpi-val">${g.sessions}</div><div class="pro-kpi-label">Sessions since ${esc(first)}</div></div></div>`];
+        const pick = ['accuracy', 'match', 'rom', 'reps', 'pop_rate', 'steps', 'final_score', 'avg_time_to_pop'];
+        const shown = pick.filter(k => g.metrics.some(m => m.key === k)).slice(0, 3);
+        const icons = { accuracy: 'fa-bullseye', match: 'fa-user-check', rom: 'fa-arrows-alt-h', reps: 'fa-redo',
+                        pop_rate: 'fa-bullseye', steps: 'fa-shoe-prints', final_score: 'fa-star', avg_time_to_pop: 'fa-stopwatch' };
+        shown.forEach(k => {
+            const m = g.metrics.find(x => x.key === k);
+            const vals = g.series.map(p => p.metrics[k]).filter(v => v != null);
+            const latest = vals.length ? vals[vals.length - 1] : null;
+            const c = g.change[k];
+            let delta = '<div class="pg-delta flat">Needs 2+ sessions to compare</div>';
+            if (c) {
+                const cls = c.improved == null ? 'flat' : c.improved ? 'up' : 'down';
+                const sign = c.delta > 0 ? '+' : '';
+                const d = c.unit === '%' ? `${fmt(c.delta, '')} pts` : fmt(c.delta, c.unit);
+                delta = `<div class="pg-delta ${cls}">${sign}${d} since first session</div>`;
             }
+            tiles.push(`<div class="pro-kpi"><div class="pro-kpi-icon"><i class="fas ${icons[k] || 'fa-chart-line'}"></i></div><div>
+                <div class="pro-kpi-val">${fmt(latest, m.unit)}</div><div class="pro-kpi-label">Latest ${esc(m.label === m.label.toUpperCase() ? m.label : m.label.toLowerCase())}</div>${delta}</div></div>`);
         });
+        document.getElementById('kpis').innerHTML = tiles.join('');
     }
 
-    // ---------------------------------------------------------------------
-    // Patient Progress: per exercise / per game, from /api/analytics/progress
-    // ---------------------------------------------------------------------
-    let _progChart = null;
-    let _prog = { groups: [], gi: 0, metric: null };
-
-    function escHtml(s) {
-        return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    function renderSeg() {
+        const seg = document.getElementById('metricSeg');
+        seg.innerHTML = _group.metrics.map(m =>
+            `<button type="button" role="tab" data-k="${m.key}" class="${m.key === _metric ? 'active' : ''}">${esc(m.label)}</button>`).join('');
+        seg.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+            _metric = b.dataset.k; renderSeg(); renderChart();
+        }));
     }
 
-    function progMessage(icon, text) {
-        if (_progChart) { _progChart.destroy(); _progChart = null; }
-        document.getElementById('progressBody').innerHTML =
-            `<div class="no-data-msg"><i class="fas ${icon}"></i><span>${text}</span></div>`;
-    }
-
-    async function loadProgress(pid) {
-        if (!pid) { progMessage('fa-user', 'Select a patient above to see their progress'); return; }
-        progMessage('fa-spinner fa-spin', 'Loading progress...');
-        try {
-            const res = await fetch(`/api/analytics/progress/${encodeURIComponent(pid)}`);
-            if (!res.ok) throw new Error(`HTTP ${res.status}`);
-            const data = await res.json();
-            // A newer patient selection may have been made while this was in flight.
-            if (document.getElementById('analyticsPatientSelect').value !== pid) return;
-
-            const groups = [...(data.exercises || []), ...(data.games || [])];
-            if (!groups.length) { progMessage('fa-chart-line', 'No sessions recorded for this patient yet'); return; }
-
-            // open on the first group that already has 2+ sessions
-            let gi = groups.findIndex(g => g.enough_data);
-            if (gi < 0) gi = 0;
-            _prog = { groups, gi, metric: null };
-            renderProgress();
-        } catch (e) {
-            console.error('loadProgress:', e);
-            progMessage('fa-exclamation-circle', 'Failed to load progress');
-        }
-    }
-
-    function selectProgGroup(i) { _prog.gi = i; _prog.metric = null; renderProgress(); }
-    function selectProgMetric(k) { _prog.metric = k; renderProgress(); }
-
-    function fmtVal(v, unit) { return v == null ? '—' : `${+(+v).toFixed(1)}${unit || ''}`; }
-
-    function renderProgress() {
-        const g = _prog.groups[_prog.gi];
-        const metric = _prog.metric || (g.metrics[0] && g.metrics[0].key);
-        _prog.metric = metric;
-
-        const tabs = _prog.groups.map((x, i) => `
-            <button class="prog-chip ${i === _prog.gi ? 'active' : ''}" onclick="selectProgGroup(${i})">
-                <i class="fas ${x.kind === 'game' ? 'fa-gamepad' : 'fa-dumbbell'}"></i>
-                ${escHtml(x.label)}<small>${x.sessions}</small>
-            </button>`).join('');
-
-        const fmtD = iso => (iso || '').slice(0, 10);
-        const range = g.sessions > 1
-            ? `${g.sessions} sessions · ${fmtD(g.first_date)} → ${fmtD(g.latest_date)}`
-            : `1 session · ${fmtD(g.first_date)}`;
-        const note = g.enough_data
-            ? `<p class="prog-note">${range}. Change compares the first and the latest session.</p>`
-            : `<p class="prog-note warn">${range}. Need at least 2 sessions to show improvement.</p>`;
-
-        const cards = g.metrics.filter(m => g.change[m.key]).map(m => {
-            const c = g.change[m.key];
-            let cls = 'delta-flat', icon = 'fa-minus', text = 'No change';
-            if (c.delta !== 0) {
-                cls  = c.improved ? 'delta-up' : 'delta-down';
-                icon = c.delta > 0 ? 'fa-arrow-up' : 'fa-arrow-down';
-                const amount = c.pct != null ? `${c.pct > 0 ? '+' : ''}${c.pct}%` : `${c.delta > 0 ? '+' : ''}${fmtVal(c.delta, c.unit)}`;
-                text = `${amount} · ${c.improved ? 'improved' : 'declined'}`;
+    function renderChart() {
+        const m = _group.metrics.find(x => x.key === _metric);
+        document.getElementById('chartTitle').textContent = m ? `${m.label} per session` : 'Trend';
+        const pts = _group.series;
+        const green = getComputedStyle(document.documentElement).getPropertyValue('--medical-green').trim() || '#1D8A6D';
+        const data = {
+            labels: pts.map(p => new Date(p.date).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })),
+            datasets: [{ data: pts.map(p => p.metrics[_metric]), borderColor: green, backgroundColor: green + '18',
+                         fill: true, tension: 0.3, borderWidth: 2.5, pointRadius: 4, pointBackgroundColor: green,
+                         pointBorderColor: '#fff', pointBorderWidth: 2, spanGaps: true }]
+        };
+        const unit = m ? m.unit : '';
+        const opts = {
+            responsive: true, maintainAspectRatio: false,
+            plugins: { legend: { display: false },
+                       tooltip: { callbacks: { label: c => c.parsed.y == null ? '–' : fmt(c.parsed.y, unit) } } },
+            scales: {
+                y: { beginAtZero: true, suggestedMax: unit === '%' ? 100 : undefined,
+                     ticks: { callback: v => v + unit, font: { size: 11 } }, grid: { color: 'rgba(0,0,0,0.04)' } },
+                x: { grid: { display: false }, ticks: { font: { size: 11 } } }
             }
-            return `
-            <div class="compare-card clickable glass-effect ${m.key === metric ? 'selected' : ''}" onclick="selectProgMetric('${m.key}')">
-                <div class="metric-label">${escHtml(m.label)}</div>
-                <div class="metric-row">
-                    <span class="metric-today">${fmtVal(c.latest, c.unit)}</span>
-                    <span class="metric-yesterday">first: ${fmtVal(c.first, c.unit)}</span>
-                </div>
-                <div class="delta-pill ${cls}"><i class="fas ${icon}"></i>${text}</div>
-            </div>`;
-        }).join('');
-
-        const metricChips = g.metrics.map(m => `
-            <button class="prog-chip ${m.key === metric ? 'active' : ''}" onclick="selectProgMetric('${m.key}')">${escHtml(m.label)}</button>`).join('');
-
-        document.getElementById('progressBody').innerHTML = `
-            <div class="prog-chips">${tabs}</div>
-            ${note}
-            ${cards ? `<div class="compare-grid">${cards}</div>` : ''}
-            <div class="prog-chips">${metricChips}</div>
-            <div class="canvas-wrapper-lg"><canvas id="progressChart"></canvas></div>`;
-
-        drawProgressChart(g, metric);
+        };
+        if (_chart) _chart.destroy();
+        _chart = new Chart(document.getElementById('trendChart'), { type: 'line', data, options: opts });
     }
 
-    function drawProgressChart(g, metricKey) {
-        const m = g.metrics.find(x => x.key === metricKey);
-        if (!m) return;
-        if (_progChart) { _progChart.destroy(); _progChart = null; }
-
-        const labels = g.series.map(p => p.date.slice(5, 10));
-        const values = g.series.map(p => p.metrics[metricKey]);
-        const isPct  = m.unit === '%';
-
-        _progChart = new Chart(document.getElementById('progressChart').getContext('2d'), {
-            type: 'line',
-            data: { labels, datasets: [{
-                label: m.label + (m.unit ? ` (${m.unit})` : ''),
-                data: values, spanGaps: true,
-                borderColor: '#1D8A6D', backgroundColor: 'rgba(29,138,109,0.1)',
-                tension: 0.3, fill: true, borderWidth: 2, pointRadius: 4,
-            }] },
-            options: {
-                responsive: true, maintainAspectRatio: false,
-                plugins: {
-                    legend: { display: true, position: 'top', labels: { usePointStyle: true, pointStyle: 'circle', font: { size: 12 } } },
-                    tooltip: { callbacks: { title: items => g.series[items[0].dataIndex].date.replace('T', ' ').slice(0, 16) } },
-                },
-                scales: {
-                    y: { beginAtZero: true, ...(isPct ? { max: 100 } : {}), grid: { color: 'rgba(0,0,0,0.04)' } },
-                    x: { grid: { display: false } },
-                },
-                interaction: { intersect: false, mode: 'index' },
-            },
-        });
-    }
-
-    function renderSessionsTable(tbodyId, sessions) {
-        const tbody = document.getElementById(tbodyId);
-        if (!sessions.length) {
-            tbody.innerHTML = '<tr><td colspan="6" class="text-center">No sessions</td></tr>';
-            return;
-        }
-        // Game sessions don't record ROM / stability (stored as 0 by design),
-        // so show "—" there instead of a misleading 0, and put the game's own
-        // one-line result under the name. Accuracy for a game = its success
-        // rate (Balloon Pop: pop rate).
-        const num = (v, d = 1) => (v != null && v.toFixed) ? v.toFixed(d) : (v ?? 0);
-        tbody.innerHTML = sessions.map(s => {
-            const g = !!s.is_game_session;
-            const sub = g && s.game_result
-                ? `<div style="font-size:11px;color:var(--text-secondary)">${s.game_result}</div>` : '';
-            return `
-            <tr>
-                <td>${(s.date || '').split(' ')[1] || s.date}</td>
-                <td>${s.exercise_type}${sub}</td>
-                <td>${num(s.accuracy)}%</td>
-                <td>${g ? '—' : num(s.rom) + '°'}</td>
-                <td>${g ? '—' : num(s.stability) + '%'}</td>
-                <td>${s.completed_reps}</td>
-            </tr>`;
-        }).join('');
+    function renderTable() {
+        const g = _group, ms = g.metrics;
+        const pid = document.getElementById('patientSel').value;
+        document.getElementById('sessionsHint').textContent = `${g.sessions} session${g.sessions === 1 ? '' : 's'}, newest first`;
+        document.getElementById('histHead').innerHTML = '<tr><th>Date</th>' +
+            ms.map(m => `<th class="num">${esc(m.label)}</th>`).join('') + '<th></th></tr>';
+        document.getElementById('histBody').innerHTML = [...g.series].reverse().map(p => `<tr>
+            <td><span class="strong">${new Date(p.date).toLocaleDateString()}</span><span class="sub">${new Date(p.date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span></td>
+            ${ms.map(m => `<td class="num">${p.metrics[m.key] == null ? '<span class="muted">–</span>' : fmt(p.metrics[m.key], m.unit)}</td>`).join('')}
+            <td class="num">${p.recorded ? `<a class="pro-link" href="/review?patient=${encodeURIComponent(pid)}&session=${encodeURIComponent(p.session_id)}">Review <i class="fas fa-chevron-right" style="font-size:10px"></i></a>` : ''}</td>
+        </tr>`).join('');
     }
 
     function handleLogout() {
-        if (!confirm('Are you sure you want to logout?')) return;
+        if (!confirm('Sign out?')) return;
         fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' })
             .catch(() => {})
             .finally(() => { window.location.href = '/login'; });

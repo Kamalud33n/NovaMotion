@@ -23,6 +23,8 @@ import numpy as np
 
 from config import mp_drawing, KEY_LANDMARKS, get_angle, POSE_CONNECTIONS, set_frame_size, get_angle_2d
 from config import HAND_CONNECTIONS as _HAND_CONNECTIONS
+from core.pose.intake import to_patient_sides
+from core.render.stickfigure import draw_hands, draw_stick_figure
 from services import metrics
 from services import user_context
 from services.user_context import UserContext
@@ -81,10 +83,57 @@ def _rep_debug(ctx, exercise, side, target_rom, primary_angle):
 def _is_hand_exercise(exercise_type: str) -> bool:
     """Hand Grip / Finger Flexion needs MediaPipe Hands (21 finger
     landmarks) instead of — or alongside — Pose, since Pose's landmarks
-    stop at the wrist. Kept separate from the old 'Hand Rehab' pose-only
-    elbow↔wrist exercise, which stays on the regular Pose path."""
+    stop at the wrist. Decided by the config's "tracker" (Stage 9); names
+    without a config keep the old rule."""
+    cfg = metrics.exercise_config(exercise_type)
+    if cfg is not None:
+        return cfg.get("tracker") == "hands"
     ex = (exercise_type or "").lower()
     return "grip" in ex or "finger" in ex
+
+
+# Standard body lines; an exercise draws the ones whose both ends are in its
+# required_landmarks (Stage 9). This is the old Balance set (whole body, no face).
+_BODY_PAIRS = [
+    ("left_shoulder", "right_shoulder"), ("left_shoulder", "left_hip"), ("right_shoulder", "right_hip"),
+    ("left_hip", "right_hip"),
+    ("left_shoulder", "left_elbow"), ("left_elbow", "left_wrist"),
+    ("right_shoulder", "right_elbow"), ("right_elbow", "right_wrist"),
+    ("left_hip", "left_knee"), ("left_knee", "left_ankle"),
+    ("right_hip", "right_knee"), ("right_knee", "right_ankle"),
+]
+
+
+def _swap_side(name: str) -> str:
+    """Patient side name <-> MediaPipe name (the live frame is mirrored before inference)."""
+    if name.startswith("left_"):
+        return "right_" + name[5:]
+    if name.startswith("right_"):
+        return "left_" + name[6:]
+    return name
+
+
+def _config_connections(cfg) -> list:
+    """(a, b) MediaPipe-named pairs to draw / check for a pose config: the primary joints'
+    point chains, else the standard body lines, both limited to required_landmarks."""
+    req = {_swap_side(p) for p in cfg.get("required_landmarks", [])}
+    pairs = []
+    for j in cfg.get("joints", []):
+        if not j.get("primary"):
+            continue
+        for plist in j["points"].values():
+            names = [_swap_side(p) for p in plist]
+            pairs += [(a, b) for a, b in zip(names, names[1:]) if a in req and b in req]
+    if not pairs:
+        pairs = [(a, b) for a, b in _BODY_PAIRS if a in req and b in req]
+    seen, out = set(), []
+    for a, b in pairs:
+        if (a, b) not in seen and (b, a) not in seen:
+            seen.add((a, b)); out.append((a, b))
+    # a required point no line reaches (e.g. only shoulders + hips for a trunk exercise)
+    covered = {p for pair in out for p in pair}
+    out += [(p, p) for p in sorted(req - covered) if p in KEY_LANDMARKS]
+    return out
 
 
 def _draw_hand_skeleton(frame, hand_landmarks_list):
@@ -126,10 +175,11 @@ def _hands_by_label(hand_results, selected):
     return out
 
 
-def _record_frame(ctx, ts, *, pose=None, hands=None, detected=False, angle=None, reps=None, shape=None):
+def _record_frame(ctx, ts, *, pose=None, world=None, hands=None, detected=False, angle=None, reps=None, shape=None):
+    """Records RAW landmarks (+ world landmarks): the Stage 3 filters can be re-applied later."""
     rec = ctx.recorder
     if rec.active:
-        rec.add_frame(ts, pose=pose, hands=hands, focus=ctx.pose_data.get("focus"),
+        rec.add_frame(ts, pose=pose, world=world, hands=hands, focus=ctx.pose_data.get("focus"),
                       detected=detected, angle=angle, reps=reps,
                       frame_size=(shape[1], shape[0]) if shape is not None else None)
 
@@ -191,6 +241,9 @@ def _get_active_connections(exercise_type: str, side: str = "both"):
     currently selected exercise, instead of the full body skeleton. `side`
     further restricts this to just the left or right limb when the patient
     is only exercising one side."""
+    cfg = metrics.exercise_config(exercise_type)
+    if cfg is not None and cfg.get("tracker") == "pose":
+        return _filter_connections_by_side(_config_connections(cfg), side)
     ex = (exercise_type or "").lower()
 
     if "elbow" in ex:
@@ -217,6 +270,51 @@ def _get_active_connections(exercise_type: str, side: str = "both"):
                  (_LH, _LK), (_LK, _LA), (_RH, _RK), (_RK, _RA)]
 
     return _filter_connections_by_side(conns, side)
+
+
+# The fixed live angles (computed above in process_frame, MediaPipe naming): joint id ->
+# patient-side points. A config joint with these exact points reuses that value.
+_FIXED_JOINTS = {
+    "elbow": ("shoulder", "elbow", "wrist"), "knee": ("hip", "knee", "ankle"),
+    "hip": ("shoulder", "hip", "knee"), "shoulder": ("hip", "shoulder", "elbow"),
+    "ankle": ("knee", "ankle", "foot_index"),
+}
+
+
+def _config_extra_angles(landmarks, frame_shape, exercise_type: str) -> Dict[str, float]:
+    """Angles of config joints that the fixed live set does not cover, keyed like the fixed
+    ones: "l_<id>" = patient's RIGHT (MediaPipe-left), "r_<id>" = patient's LEFT, "<id>" for
+    a centre joint. Same geometry code as the offline analysis (core.pose.angles)."""
+    cfg = metrics.exercise_config(exercise_type)
+    if cfg is None or cfg.get("tracker") != "pose":
+        return {}
+    extra = []
+    for j in cfg.get("joints", []):
+        fixed = _FIXED_JOINTS.get(j["id"])
+        same = fixed is not None and "center" not in j["points"] and all(
+            tuple(p.split("_", 1)[1] for p in pl) == fixed for pl in j["points"].values())
+        if not same:
+            extra.append(j)
+    if not extra:
+        return {}
+    from core.pose.angles import config_joint_angles
+    from core.pose.derived import build_skeleton
+    from core.pose.intake import from_landmarks, to_metric_xy
+    h, w = frame_shape[0], frame_shape[1]
+    skel = build_skeleton(to_metric_xy(to_patient_sides(from_landmarks(landmarks), True), w, h))
+    vals = config_joint_angles(skel, dict(cfg, joints=extra), "both", min_visibility=_VISIBILITY_THRESHOLD)
+    out: Dict[str, float] = {}
+    for key, v in vals.items():
+        v = float(v)
+        if v != v:
+            continue
+        if key.startswith("left_"):
+            out["r_" + key[5:]] = round(v, 1)
+        elif key.startswith("right_"):
+            out["l_" + key[6:]] = round(v, 1)
+        else:
+            out[key] = round(v, 1)
+    return out
 
 
 def _relevant_landmarks_visible(landmarks, exercise_type: str, side: str = "both") -> bool:
@@ -310,6 +408,60 @@ def _items_pose_filtered(items, landmarks, exercise_type, side):
         p = _pt(n)
         if p:
             items["d"].append(list(p))
+
+
+def _stabilize(ctx, landmarks, world, frame_shape):
+    """Stage 3 display stabiliser for one frame: (pose (33, 4) in metric frame units,
+    MediaPipe order, state (33,), aspect). Reps / angles do NOT use this."""
+    h, w = frame_shape[0], frame_shape[1]
+    aspect = (w / h) if h else 1.0
+    pose = np.array([[l.x * aspect, l.y, l.z * aspect, l.visibility] for l in landmarks], dtype=float)
+    wl = None
+    if world is not None:
+        wl = np.array([[p.x, p.y, p.z, p.visibility] for p in world.landmark], dtype=float)
+    out, state = ctx.stabilizer.update(time.time(), pose, wl)
+    return out, state, aspect
+
+
+def _items_pose_points(items, ctx, landmarks, world, frame_shape):
+    """All 33 landmarks for the browser's stick-figure renderer (static/stickfigure.js) as
+    [x, y, visibility, state] (frame-mirrored, MediaPipe order), after the Stage 3 display
+    stabiliser: state 1 = visible, 2 = held (briefly hidden, last good position),
+    0 = hidden (don't draw). Coordinates only, no image."""
+    out, state, aspect = _stabilize(ctx, landmarks, world, frame_shape)
+    items["p"] = _stabilized_rows(out, state, aspect)
+
+
+def _draw_stick_figure(frame, ctx, landmarks, world):
+    """Server-drawn feed (/video_feed, non-overlay socket): the same stick figure as the
+    browser (core/render/stickfigure.py), patient sides, Stage 3 states."""
+    out, state, aspect = _stabilize(ctx, landmarks, world, frame.shape)
+    norm = out.copy()
+    norm[:, 0] /= aspect
+    norm[:, 2] /= aspect
+    draw_stick_figure(frame, to_patient_sides(norm), to_patient_sides(state[:, None])[:, 0])
+
+
+def _stabilized_rows(out, state, aspect):
+    """[x, y, visibility, state] rows; non-finite values become 0 (JSON has no NaN) and
+    such points are always marked hidden."""
+    rows = []
+    for i in range(len(out)):
+        x, y, v = out[i, 0], out[i, 1], out[i, 3]
+        ok = np.isfinite(x) and np.isfinite(y)
+        rows.append([_r(x / aspect) if ok else 0.0, _r(y) if ok else 0.0,
+                     round(float(v), 2) if np.isfinite(v) else 0.0, int(state[i]) if ok else 0])
+    return rows
+
+
+def _items_hands_sided(items, hand_results, selected):
+    """Hands for the browser's stick-figure renderer with the patient's side, so they follow
+    the same colour rule as the body (left pink, right blue): [{"side", "pts": 21 x [x, y]}]."""
+    by_label = _hands_by_label(hand_results, selected)
+    out = [{"side": side, "pts": [[_r(p.x), _r(p.y)] for p in lms]} for side, lms in by_label.items()]
+    if not out:                       # handedness missing: still send the hands, side unknown
+        out = [{"side": None, "pts": [[_r(p.x), _r(p.y)] for p in hl.landmark]} for hl in selected]
+    items["h"] = out
 
 
 def _items_hands(items, hand_landmarks_list):
@@ -542,12 +694,11 @@ def _process_frame_locked(ctx: UserContext, frame, overlay: bool = False):
         if game_person_found and mp_drawing is not None:
             if overlay:
                 _items_pose_full(items, game_results.pose_landmarks.landmark)
+                _items_pose_points(items, ctx, game_results.pose_landmarks.landmark,
+                                   game_results.pose_world_landmarks, frame.shape)
             else:
-                mp_drawing.draw_landmarks(
-                    frame, game_results.pose_landmarks, POSE_CONNECTIONS,
-                    landmark_drawing_spec=_MJPEG_LANDMARK_SPEC,
-                    connection_drawing_spec=_MJPEG_CONNECTION_SPEC,
-                )
+                _draw_stick_figure(frame, ctx, game_results.pose_landmarks.landmark,
+                                   game_results.pose_world_landmarks)
             g.process_frame(
                 game_results.pose_landmarks.landmark,
                 game_results.pose_world_landmarks,
@@ -565,6 +716,8 @@ def _process_frame_locked(ctx: UserContext, frame, overlay: bool = False):
         _record_frame(
             ctx, now,
             pose=game_results.pose_landmarks.landmark if game_person_found else None,
+            world=(game_results.pose_world_landmarks.landmark
+                   if game_person_found and game_results.pose_world_landmarks else None),
             detected=game_person_found, shape=frame.shape,
         )
         return _finish(frame, overlay, items)
@@ -605,8 +758,11 @@ def _process_frame_locked(ctx: UserContext, frame, overlay: bool = False):
         if hand_found:
             if overlay:
                 _items_hands(items, selected_hands)
+                _items_hands_sided(items, hand_results, selected_hands)
             else:
-                _draw_hand_skeleton(frame, selected_hands)
+                draw_hands(frame, [(sd, [(p.x, p.y) for p in lms])
+                                   for sd, lms in _hands_by_label(hand_results, selected_hands).items()]
+                           or [(None, [(p.x, p.y) for p in hl.landmark]) for hl in selected_hands])
             # Single-hand exercise: first selected hand drives angles/reps.
             lm0 = selected_hands[0].landmark
             angles = metrics.compute_finger_curl_angles(lm0)
@@ -666,6 +822,21 @@ def _process_frame_locked(ctx: UserContext, frame, overlay: bool = False):
         results.pose_landmarks.landmark, active_exercise, side
     )
 
+    if ctx.baseline.active:            # Stage 5: therapist is recording a baseline (raw landmarks)
+        ctx.baseline.add(
+            time.time(),
+            results.pose_landmarks.landmark if person_found else None,
+            results.pose_world_landmarks.landmark if person_found and results.pose_world_landmarks else None,
+            frame.shape,
+        )
+
+    if not person_found and overlay:
+        # nobody this frame: let the display stabiliser hold the last good joints briefly
+        out, state = ctx.stabilizer.lost(time.time())
+        if (state == 2).any():
+            h, w = frame.shape[0], frame.shape[1]
+            items["p"] = _stabilized_rows(out, state, (w / h) if h else 1.0)
+
     if person_found and mp_drawing is not None:
         # Skeleton is still drawn whenever MediaPipe found a person
         # at all, even if the exercise-relevant joints aren't all
@@ -673,8 +844,10 @@ def _process_frame_locked(ctx: UserContext, frame, overlay: bool = False):
         # into frame instead of a blank video.
         if overlay:
             _items_pose_filtered(items, results.pose_landmarks.landmark, active_exercise, side)
+            _items_pose_points(items, ctx, results.pose_landmarks.landmark,
+                               results.pose_world_landmarks, frame.shape)
         else:
-            _draw_filtered_skeleton(frame, results.pose_landmarks.landmark, active_exercise, side)
+            _draw_stick_figure(frame, ctx, results.pose_landmarks.landmark, results.pose_world_landmarks)
 
         lm = results.pose_landmarks.landmark
         try:
@@ -700,6 +873,13 @@ def _process_frame_locked(ctx: UserContext, frame, overlay: bool = False):
         except Exception as e:
             print(f"MJPEG: angle calculation failed: {e}")
 
+        # Stage 9: joints a config declares beyond the fixed set above (e.g. a trunk-lean
+        # "trunk" joint), computed from the config's own points.
+        try:
+            angles.update(_config_extra_angles(lm, frame.shape, active_exercise))
+        except Exception as e:
+            print(f"MJPEG: config angle calculation failed: {e}")
+
         # Real rep counting + stability + smoothness + balance
         # (no randomness, no duplicated/copied metrics)
         primary_angle = metrics.compute_primary_angle(angles, active_exercise, side)
@@ -715,6 +895,22 @@ def _process_frame_locked(ctx: UserContext, frame, overlay: bool = False):
         # early-vs-recent quality trend for this session
         fatigue = m.maybe_record_rep_quality(reps, primary_angle, target_rom)
 
+    # Stage 7: live cues from the exercise config (posture etc.), evaluated on this frame
+    try:
+        rom_pct = (primary_angle / target_rom * 100.0) if (primary_angle is not None and target_rom) else None
+        ctx.live_cues.update(
+            time.time(),
+            results.pose_landmarks.landmark if person_found else None,
+            frame.shape, active_exercise, {"left": "right", "right": "left"}.get(side, "both"),   # mirrored -> patient side
+            {"rom_pct": rom_pct if person_found else None,
+             "stability": stability if person_found else None,
+             "smoothness": smoothness if person_found else None,
+             "balance": balance if person_found else None},
+        )
+    except Exception as e:                       # a cue problem must never stop the session
+        print(f"MJPEG: live cues failed: {e}")
+    ctx.pose_data["live_cues"] = ctx.live_cues.snapshot()
+
     ctx.pose_data["detected"]      = detected
     ctx.pose_data["angles"]        = angles
     ctx.pose_data["ts"]            = datetime.datetime.now().isoformat()
@@ -729,6 +925,8 @@ def _process_frame_locked(ctx: UserContext, frame, overlay: bool = False):
     _record_frame(
         ctx, time.time(),
         pose=results.pose_landmarks.landmark if person_found else None,
+        world=(results.pose_world_landmarks.landmark
+               if person_found and results.pose_world_landmarks else None),
         detected=detected, angle=primary_angle, reps=reps, shape=frame.shape,
     )
     return _finish(frame, overlay, items)

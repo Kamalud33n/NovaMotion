@@ -12,6 +12,7 @@ from fastapi import APIRouter, HTTPException
 
 from database import get_db
 from models import SessionModel, JointAngle, Patient
+from services.timeutil import iso_utc
 
 router = APIRouter(prefix="/api/sessions", tags=["export"])
 
@@ -51,14 +52,14 @@ async def export_session_report(session_id: str):
 
         total_reps = session.total_reps or 0
         avg_time_per_rep = (
-            round(session.duration_seconds / total_reps, 2)
-            if session.duration_seconds and total_reps
+            round(session.duration_seconds / (total_reps or session.completed_reps), 2)
+            if session.duration_seconds and (total_reps or session.completed_reps)
             else 0.0
         )
         completion_pct = (
             round((session.completed_reps / total_reps) * 100, 1)
             if total_reps
-            else 0.0
+            else None          # timed session: no rep target to complete
         )
 
         pdf_url = None
@@ -72,8 +73,8 @@ async def export_session_report(session_id: str):
             "session": {
                 "session_id": session.id,
                 "patient_external_id": patient.external_id if patient else None,
-                "started_at": session.start_time.isoformat() if session.start_time else None,
-                "ended_at": session.end_time.isoformat() if session.end_time else None,
+                "started_at": iso_utc(session.start_time),
+                "ended_at": iso_utc(session.end_time),
                 "exercise_type": session.exercise_type,
             },
             "metrics": {
@@ -84,7 +85,7 @@ async def export_session_report(session_id: str):
                 },
                 "repetitions": {
                     "completed": session.completed_reps or 0,
-                    "target": total_reps,
+                    "target": total_reps or None,
                 },
                 "stability_score": round(session.stability_score or 0.0, 1),
                 "balance_score": round(session.balance_score or 0.0, 1),

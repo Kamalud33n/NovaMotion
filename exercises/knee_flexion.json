@@ -1,0 +1,147 @@
+{
+  "schema_version": 1,
+  "id": "knee_flexion",
+  "name": "Standing Knee Flexion (Hamstrings)",
+  "legacy_names": [
+    "Standing Knee Flexion (Hamstrings)",
+    "Knee Flexion",
+    "Knee Rehab",
+    "Leg Rehab"
+  ],
+  "description": "Standing, bend the knee to bring the heel up behind you. Measured as the hip-knee-ankle angle.",
+  "muscles": [
+    "Hamstrings",
+    "Gastrocnemius (assist)"
+  ],
+  "category": "lower_body",
+  "support": "supported",
+  "movement_tags": [
+    "flexion_extension"
+  ],
+  "tracker": "pose",
+  "camera_view": "side",
+  "start_position": "standing",
+  "sides": [
+    "left",
+    "right"
+  ],
+  "joints": [
+    {
+      "id": "knee",
+      "label": "Knee",
+      "primary": true,
+      "points": {
+        "left": [
+          "left_hip",
+          "left_knee",
+          "left_ankle"
+        ],
+        "right": [
+          "right_hip",
+          "right_knee",
+          "right_ankle"
+        ]
+      },
+      "plane": "image_2d",
+      "rom": {
+        "transform": "inverted"
+      }
+    }
+  ],
+  "rep_detection": {
+    "method": "peak_valley",
+    "signal": "primary_rom",
+    "smoothing_window": 3,
+    "peak_pct": 0.8,
+    "valley_pct": 0.55,
+    "drop_pct": 0.35,
+    "hysteresis_deg": 0,
+    "min_rep_duration_s": 0,
+    "max_rep_duration_s": null,
+    "attempt_start_pct": 0.15,
+    "attempt_rest_pct": 0.08,
+    "incomplete_min_pct": 0.3
+  },
+  "targets": {
+    "rom_deg": {
+      "default": 90,
+      "min": 20,
+      "max": 140
+    },
+    "tolerance_pct": 0.1,
+    "label": "Knee bend"
+  },
+  "scoring": {
+    "weights": {
+      "range": 0.42,
+      "stability": 0.14,
+      "smoothness": 0.14,
+      "dtw": 0.3
+    }
+  },
+  "cues": [
+    {
+      "id": "raise_higher",
+      "group": "rep_feedback",
+      "when": {
+        "metric": "rom_pct",
+        "op": "<",
+        "value": 90,
+        "phase": "rep_end"
+      },
+      "message": "Bend your knee further",
+      "cooldown_s": 0,
+      "severity": "info"
+    },
+    {
+      "id": "keep_steady",
+      "group": "rep_feedback",
+      "when": {
+        "metric": "stability",
+        "op": "<",
+        "value": 70,
+        "phase": "rep_end"
+      },
+      "message": "Keep body steady",
+      "cooldown_s": 0,
+      "severity": "info"
+    },
+    {
+      "id": "move_smoother",
+      "group": "rep_feedback",
+      "when": {
+        "metric": "smoothness",
+        "op": "<",
+        "value": 70,
+        "phase": "rep_end"
+      },
+      "message": "Move smoother",
+      "cooldown_s": 0,
+      "severity": "info"
+    }
+  ],
+  "required_landmarks": [
+    "left_hip",
+    "right_hip",
+    "left_knee",
+    "right_knee",
+    "left_ankle",
+    "right_ankle"
+  ],
+  "visibility": {
+    "min_visibility": 0.3,
+    "rule": "majority"
+  },
+  "baseline": {
+    "file": null
+  },
+  "session": {
+    "target_reps": 10,
+    "time_limit_s": 60
+  },
+  "limitations": [
+    "Angles are measured in the 2D camera image, so movement toward or away from the camera reads smaller than it is.",
+    "Film from the side so the lower leg moves across the picture. Hold a chair for balance if needed.",
+    "Not clinically validated; use as guidance only."
+  ]
+}

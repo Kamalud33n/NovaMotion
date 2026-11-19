@@ -10,6 +10,8 @@ uploads/*
 !data/.gitkeep
 !reports/.gitkeep
 !uploads/.gitkeep
+exports/*
+!exports/.gitkeep
 *.db
 *.sqlite3
 
@@ -27,7 +29,3 @@ venv/
 .idea/
 .DS_Store
 Thumbs.db
-
-# --- generated exports ---
-exports/*
-!exports/.gitkeep

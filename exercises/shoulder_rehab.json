@@ -1,0 +1,176 @@
+{
+  "schema_version": 1,
+  "id": "shoulder_rehab",
+  "name": "Shoulder Rehab",
+  "legacy_names": [
+    "Shoulder Rehab",
+    "Arm Raise"
+  ],
+  "description": "Arm raise measured as the hip-shoulder-elbow angle.",
+  "muscles": [
+    "Deltoid"
+  ],
+  "category": "shoulder",
+  "support": "unsupported",
+  "movement_tags": [
+    "abduction",
+    "flexion_extension"
+  ],
+  "tracker": "pose",
+  "camera_view": "any",
+  "start_position": "standing",
+  "sides": [
+    "left",
+    "right",
+    "both"
+  ],
+  "joints": [
+    {
+      "id": "shoulder",
+      "label": "Shoulder",
+      "primary": true,
+      "points": {
+        "left": [
+          "left_hip",
+          "left_shoulder",
+          "left_elbow"
+        ],
+        "right": [
+          "right_hip",
+          "right_shoulder",
+          "right_elbow"
+        ]
+      },
+      "plane": "image_2d",
+      "rom": {
+        "transform": "raw"
+      }
+    },
+    {
+      "id": "trunk",
+      "label": "Trunk lean",
+      "primary": false,
+      "points": {
+        "center": [
+          "pelvis_center",
+          "neck_base"
+        ]
+      },
+      "reference": "vertical",
+      "plane": "image_2d",
+      "rom": {
+        "transform": "raw"
+      }
+    }
+  ],
+  "rep_detection": {
+    "method": "peak_valley",
+    "signal": "primary_rom",
+    "smoothing_window": 3,
+    "peak_pct": 0.8,
+    "valley_pct": 0.55,
+    "drop_pct": 0.35,
+    "hysteresis_deg": 0,
+    "min_rep_duration_s": 0,
+    "max_rep_duration_s": null,
+    "attempt_start_pct": 0.15,
+    "attempt_rest_pct": 0.08,
+    "incomplete_min_pct": 0.3
+  },
+  "targets": {
+    "rom_deg": {
+      "default": 90,
+      "min": 10,
+      "max": 180
+    },
+    "tolerance_pct": 0.1,
+    "label": "Arm raise"
+  },
+  "scoring": {
+    "weights": {
+      "range": 0.42,
+      "stability": 0.14,
+      "smoothness": 0.14,
+      "dtw": 0.3
+    }
+  },
+  "cues": [
+    {
+      "id": "raise_higher",
+      "group": "rep_feedback",
+      "when": {
+        "metric": "rom_pct",
+        "op": "<",
+        "value": 90,
+        "phase": "rep_end"
+      },
+      "message": "Raise higher",
+      "cooldown_s": 0,
+      "severity": "info"
+    },
+    {
+      "id": "keep_steady",
+      "group": "rep_feedback",
+      "when": {
+        "metric": "stability",
+        "op": "<",
+        "value": 70,
+        "phase": "rep_end"
+      },
+      "message": "Keep body steady",
+      "cooldown_s": 0,
+      "severity": "info"
+    },
+    {
+      "id": "move_smoother",
+      "group": "rep_feedback",
+      "when": {
+        "metric": "smoothness",
+        "op": "<",
+        "value": 70,
+        "phase": "rep_end"
+      },
+      "message": "Move smoother",
+      "cooldown_s": 0,
+      "severity": "info"
+    },
+    {
+      "id": "stand_tall",
+      "group": "posture",
+      "when": {
+        "metric": "angle:trunk",
+        "op": ">",
+        "value": 15,
+        "phase": "any",
+        "for_s": 1.0
+      },
+      "message": "Keep your back straight",
+      "cooldown_s": 8,
+      "severity": "warn"
+    }
+  ],
+  "required_landmarks": [
+    "left_shoulder",
+    "right_shoulder",
+    "left_elbow",
+    "right_elbow",
+    "left_hip",
+    "right_hip"
+  ],
+  "visibility": {
+    "min_visibility": 0.3,
+    "rule": "majority"
+  },
+  "baseline": {
+    "file": null
+  },
+  "session": {
+    "target_reps": 10,
+    "time_limit_s": 60
+  },
+  "limitations": [
+    "Angles are measured in the 2D camera image, so movement toward or away from the camera reads smaller than it is.",
+    "Not clinically validated; use as guidance only."
+  ],
+  "support_note": "Retired: use Shoulder Flexion or Shoulder Abduction. Kept so sessions saved under this name still open in reports and progress."
+}

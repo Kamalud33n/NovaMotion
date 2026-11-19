@@ -57,7 +57,10 @@ def build_capture_meta(hand_mode: bool = False) -> Dict[str, Any]:
                      "names left_*/right_* are the OPPOSITE (frame is flipped before inference). "
                      "Hands slot 0/1 are NOT swapped.",
         "layout": {
-            "pose": "33 MediaPipe pose landmarks, order = mediapipe PoseLandmark enum, values (x, y, z, visibility)",
+            "pose": "33 MediaPipe pose landmarks, order = mediapipe PoseLandmark enum, values (x, y, z, visibility), "
+                    "float32 (float16 in recordings made before Stage 3), raw (not smoothed)",
+            "world": "33 MediaPipe world landmarks, same order, values (x, y, z, visibility): metres, "
+                     "hip-centred 3D; present in recordings made from Stage 3 on",
             "hands": "slot 0 = left, slot 1 = right, 21 MediaPipe hand landmarks each, values (x, y, z)",
         },
     }

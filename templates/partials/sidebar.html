@@ -1,0 +1,42 @@
+{# One sidebar for every clinical page. Context: app_name, user (signed-in clinician), active (nav key). #}
+{% set nav = [
+    ("dashboard", "/dashboard", "fa-th-large", "Dashboard"),
+    ("patients", "/patients", "fa-users", "Patients"),
+    ("session", "/session", "fa-video", "Start Session"),
+    ("reports", "/reports", "fa-file-alt", "Reports"),
+    ("progress", "/analytics", "fa-chart-line", "Progress"),
+    ("exercises", "/exercises", "fa-dumbbell", "Exercises"),
+    ("settings", "/settings", "fa-cog", "Settings"),
+] %}
+<aside class="sidebar glass-effect">
+    <div class="sidebar-header">
+        <div class="logo-container">
+            <img class="logo-icon" src="/assets/logo.png?v=2" alt="{{ app_name }} logo" width="44" height="44">
+            <div class="logo-text">
+                <span class="logo-title">{{ app_name }}</span>
+                <span class="logo-subtitle">Therapy System</span>
+            </div>
+        </div>
+    </div>
+    <nav class="sidebar-nav" aria-label="Main">
+        {% for key, href, icon, label in nav %}
+        <a href="{{ href }}" class="nav-item{% if active == key %} active{% endif %}"{% if active == key %} aria-current="page"{% endif %}><i class="fas {{ icon }}"></i><span>{{ label }}</span></a>
+        {% endfor %}
+    </nav>
+    <div class="sidebar-footer">
+        <div class="status-indicator">
+            <span class="status-dot online"></span>
+            <span class="status-text">{{ user.full_name if user else "Signed in" }}</span>
+        </div>
+        {% if user %}<div class="version-info">{{ user.role|capitalize }}</div>{% endif %}
+    </div>
+</aside>
+<script>
+/* The viewer's own time zone (e.g. Asia/Kolkata) for things the server writes itself: PDF
+   reports and "today" on the dashboard. Session times are stored in UTC; pages show them in
+   this zone. Set on every clinical page (each one includes this sidebar). */
+try {
+    var nmTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (nmTz) document.cookie = 'nm_tz=' + encodeURIComponent(nmTz) + '; path=/; max-age=31536000; SameSite=Lax';
+} catch (e) { /* older browser: the server uses APP_TIMEZONE or its own zone */ }
+</script>

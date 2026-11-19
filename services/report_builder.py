@@ -8,8 +8,6 @@ streaming routes.
 import os
 import io
 import datetime
-import contextvars
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import matplotlib
 matplotlib.use("Agg")
@@ -26,6 +24,7 @@ from reportlab.platypus import (
     Image as RLImage, HRFlowable,
 )
 
+from exercises.registry import display_name, exercise_key
 from config import (
     PDF_NAVY, PDF_GREY_BORDER, PDF_GREY_BG, PDF_GREY_TEXT,
     PDF_ROW_ALT, PDF_BODY_TEXT,
@@ -33,6 +32,8 @@ from config import (
 from database import get_db
 from models import Patient, SessionModel, Report
 from game.registry import get_game
+import threading
+from services.timeutil import to_local, utc_now
 from services.helpers import (
     calculate_recovery_score, calculate_improvement, split_sessions,
     is_game_session, game_steps, game_left_steps, game_right_steps, game_final_score,
@@ -40,42 +41,17 @@ from services.helpers import (
 )
 
 
-# ── Timezone handling ────────────────────────────────────────────────────
-# The DB stores naive UTC (the client sends toISOString()). Reports are
-# rendered in the viewer's own timezone, passed from the browser as an IANA
-# name (e.g. "Asia/Muscat"). The active timezone lives in a ContextVar that
-# build_report_sync / build_session_report_sync set at their start, so the
-# chart / table helpers below don't each need a tz parameter.
-_UTC = datetime.timezone.utc
-_TZ = contextvars.ContextVar("report_tz", default=_UTC)
+# Time zone of the person who asked for the report (set per call; each report runs in its own
+# executor thread). Session times are stored in UTC and printed in this zone.
+_ZONE = threading.local()
 
 
-def _resolve_tz(name):
-    """IANA name -> tzinfo. Missing / invalid names fall back to UTC."""
-    try:
-        return ZoneInfo(name) if name else _UTC
-    except (ZoneInfoNotFoundError, ValueError):
-        return _UTC
-
-
-def _local(dt):
-    """Naive-UTC datetime (as stored in the DB) -> datetime in the report tz."""
-    if dt is None:
-        return None
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=_UTC)
-    return dt.astimezone(_TZ.get())
+def _loc(dt):
+    return to_local(dt, getattr(_ZONE, "zone", None)) if dt is not None else dt
 
 
 def _now_local():
-    return datetime.datetime.now(_TZ.get())
-
-
-def _tz_label():
-    n = _now_local()
-    off = n.strftime("%z") or "+0000"
-    return f"{getattr(_TZ.get(), 'key', 'UTC')} (UTC{off[:3]}:{off[3:]})"
-
+    return to_local(utc_now(), getattr(_ZONE, "zone", None))
 
 
 def game_label(game_id: str | None) -> str:
@@ -92,7 +68,7 @@ def _make_progress_chart(sessions: list) -> io.BytesIO:
     idx   = list(range(1, len(plot_sessions) + 1))
     acc   = [s.accuracy_percentage for s in plot_sessions]
     rom   = [s.average_rom for s in plot_sessions]
-    dates = [_local(s.start_time).strftime("%m/%d") for s in plot_sessions]
+    dates = [_loc(s.start_time).strftime("%m/%d") for s in plot_sessions]
 
     fig, ax1 = plt.subplots(figsize=(6.5, 2.3), dpi=150)
     fig.patch.set_facecolor("white")
@@ -154,8 +130,9 @@ def _build_recommendations(sessions, avg_acc, avg_rom, rec_score, improvement) -
     avg_incorrect = _avg("incorrect_movements")
     has_rom       = any(s.average_rom for s in sessions)   # Balance Exercise has no ROM at all
 
-    total_reps_target = sum(s.total_reps for s in sessions)
-    total_reps_done   = sum(s.completed_reps for s in sessions)
+    # timed sessions have no rep target (total_reps 0): only sessions that had one count here
+    total_reps_target = sum(s.total_reps or 0 for s in sessions if s.total_reps)
+    total_reps_done   = sum(s.completed_reps or 0 for s in sessions if s.total_reps)
     rep_completion = (total_reps_done / total_reps_target * 100) if total_reps_target else 100
 
     # `sessions` is already ordered oldest -> newest by the caller's query,
@@ -205,8 +182,6 @@ def _build_recommendations(sessions, avg_acc, avg_rom, rec_score, improvement) -
         positive.append("Good overall progress — maintain the current routine and gradually increase intensity.")
     if improvement > 15:
         positive.append(f"Strong improvement trend ({improvement:+.1f}%) since the first session — keep up the momentum.")
-    if rec_score >= 75:
-        positive.append("Recovery score indicates strong progress toward full functional recovery.")
 
     # Priority issues surface first, then coaching notes, then encouragement.
     # Capped at 6 so the section stays focused rather than an unfocused wall
@@ -367,7 +342,7 @@ def _footer_block(st: dict) -> list:
     return [
         Spacer(1, 22),
         HRFlowable(width="100%", thickness=0.75, color=PDF_GREY_BORDER, spaceAfter=14),
-        Paragraph(f"Generated: {_now_local().strftime('%Y-%m-%d %H:%M')}  ·  {_tz_label()}", st["body"]),
+        Paragraph(f"Generated: {_now_local().strftime('%Y-%m-%d %H:%M')}", st["body"]),
         Spacer(1, 26),
         Paragraph("Therapist Signature: _________________________", st["body"]),
         Spacer(1, 10),
@@ -398,7 +373,7 @@ def _make_balloon_chart(sessions: list):
     if all(r != r for r in rates):             # NaN != NaN -> no pop rate anywhere
         return None
     idx   = list(range(1, len(plot) + 1))
-    dates = [_local(s.start_time).strftime("%m/%d") for s in plot]
+    dates = [_loc(s.start_time).strftime("%m/%d") for s in plot]
 
     fig, ax1 = plt.subplots(figsize=(6.5, 2.3), dpi=150)
     fig.patch.set_facecolor("white")
@@ -505,7 +480,7 @@ def _balloon_period_blocks(sessions: list, st: dict, doc_width: float = None) ->
         reason = sd.get("finish_reason") or "—"
         rows.append([
             Paragraph(s.id[:8], st["table_cell"]),
-            Paragraph(_local(s.start_time).strftime("%Y-%m-%d"), st["table_cell"]),
+            Paragraph(_loc(s.start_time).strftime("%Y-%m-%d"), st["table_cell"]),
             Paragraph(f"{b['reps']}/{target}" if target else str(b["reps"]), st["table_cell"]),
             Paragraph(str(b["misses"]) if b["misses"] is not None else "—", st["table_cell"]),
             Paragraph(f"{b['avg_time_to_pop']:.1f}s" if b["reps"] else "—", st["table_cell"]),
@@ -677,6 +652,43 @@ _RUNNER_MOVES = {"STEP_L": "Step · Left foot", "STEP_R": "Step · Right foot", 
 _RUNNER_ROWS_MAX = 100
 
 
+def _clock(sec) -> str:
+    sec = int(round(sec or 0))
+    return f"{sec // 60:02d}:{sec % 60:02d}"
+
+
+def _plan_blocks(plan, st: dict) -> list:
+    """Planned vs done for one session: the time that was set, the time done, how it ended,
+    the target and when it was met, and the pace. Sessions saved before this was recorded
+    have no plan and get nothing."""
+    if not isinstance(plan, dict) or plan.get("done_seconds") is None:
+        return []
+    ended = {"time": "Time up", "target": "Target reached", "manual": "Stopped early"}.get(plan.get("ended_by"), "—")
+    planned = plan.get("planned_seconds")
+    unit = plan.get("unit") or "reps"
+    if plan.get("target"):
+        tgt = f"{plan.get('count', 0)} / {plan['target']} {unit}"
+        met = ("Yes" + (f" (at {_clock(plan['target_met_at_s'])})" if plan.get("target_met_at_s") is not None else "")
+               if plan.get("target_met") else "No")
+    else:
+        tgt, met = f"{plan.get('count', 0)} {unit}", "—"
+    pace = f"{plan['per_min']} {unit}/min" if plan.get("per_min") is not None and plan.get("count") else "—"
+    return [
+        st["metric_row"]([
+            ("Time Set", _clock(planned) if planned else "No limit"),
+            ("Time Done", _clock(plan["done_seconds"])),
+            ("Ended", ended),
+        ]),
+        Spacer(1, 8),
+        st["metric_row"]([
+            ("Target", tgt),
+            ("Target Met", met),
+            ("Pace", pace),
+        ]),
+        Spacer(1, 8),
+    ]
+
+
 def _runner_movement_blocks(sd: dict, st: dict) -> list:
     """Every step / crouch / side move of a Rehab Runner round with the joint angles of
     that movement. Sessions saved before this data was recorded have no leg/knee values, so
@@ -723,13 +735,9 @@ def build_report_sync(
     range_end: datetime.datetime | None = None,
     exercise_type: str | None = None,
     game_id: str | None = None,
-    tz_name: str | None = None,
+    zone=None,
 ) -> str:
     """Pure sync function — safe to run in executor alongside async WS loop.
-
-    tz_name is the viewer's IANA timezone (e.g. "Asia/Muscat"); all times in
-    the PDF, the weekly/monthly cutoffs and the custom date range are
-    interpreted in it. Invalid / missing -> UTC.
 
     report_type controls which sessions are included:
       - "weekly"  -> sessions from the last 7 days
@@ -743,7 +751,7 @@ def build_report_sync(
     or "full history of Rehab Runner" instead of every session mixed
     together.
     """
-    _TZ.set(_resolve_tz(tz_name))
+    _ZONE.zone = zone
     with get_db() as db:
         p = db.query(Patient).filter(Patient.id == patient_id).first()
         if not p:
@@ -758,30 +766,23 @@ def build_report_sync(
         if not all_sessions:
             raise HTTPException(404, "No sessions found for this patient")
 
-        # DB values are naive UTC, so cutoffs / ranges are compared in naive UTC;
-        # only the labels shown in the PDF use the viewer's local date.
-        now_utc   = datetime.datetime.now(_UTC).replace(tzinfo=None)
-        now_local = _now_local()
+        now = utc_now()                    # sessions are stored in UTC
         if report_type == "weekly":
-            cutoff = now_utc - datetime.timedelta(days=7)
+            cutoff = now - datetime.timedelta(days=7)
             sessions = [s for s in all_sessions if s.start_time >= cutoff]
-            period_label = f"Weekly Report — last 7 days (as of {now_local.strftime('%Y-%m-%d')})"
+            period_label = f"Weekly Report — last 7 days (as of {_now_local().strftime('%Y-%m-%d')})"
         elif report_type == "monthly":
-            cutoff = now_utc - datetime.timedelta(days=30)
+            cutoff = now - datetime.timedelta(days=30)
             sessions = [s for s in all_sessions if s.start_time >= cutoff]
-            period_label = f"Monthly Report — last 30 days (as of {now_local.strftime('%Y-%m-%d')})"
+            period_label = f"Monthly Report — last 30 days (as of {_now_local().strftime('%Y-%m-%d')})"
         elif report_type == "custom":
-            # range_start / range_end are the user's local dates; convert to UTC.
-            tz = _TZ.get()
-            rs  = range_start.replace(tzinfo=tz).astimezone(_UTC).replace(tzinfo=None)
-            re_ = range_end.replace(tzinfo=tz).astimezone(_UTC).replace(tzinfo=None)
             sessions = [
                 s for s in all_sessions
-                if rs <= s.start_time <= re_
+                if range_start <= s.start_time <= range_end
             ]
             period_label = (
-                f"Custom Report — {range_start.strftime('%Y-%m-%d')} "
-                f"to {range_end.strftime('%Y-%m-%d')}"
+                f"Custom Report — {_loc(range_start).strftime('%Y-%m-%d')} "
+                f"to {_loc(range_end).strftime('%Y-%m-%d')}"
             )
         else:
             sessions = all_sessions
@@ -791,15 +792,19 @@ def build_report_sync(
         # filter above. Kept mutually exclusive: a report is either about
         # one named exercise or one named game, never both.
         if exercise_type:
-            sessions = [s for s in sessions if not is_game_session(s) and s.exercise_type == exercise_type]
-            period_label += f"  ·  Exercise: {exercise_type}"
+            from exercises.registry import get_registry
+            _want = get_registry().find(exercise_type)
+            sessions = [s for s in sessions if not is_game_session(s) and (
+                s.exercise_type == exercise_type or (_want is not None and
+                (get_registry().find(s.exercise_type or "") or {}).get("id") == _want["id"]))]
+            period_label += f"  ·  Exercise: {display_name(exercise_type)}"
         elif game_id:
             g_label = game_label(game_id)
             sessions = [s for s in sessions if is_game_session(s) and (s.session_data or {}).get("game_id") == game_id]
             period_label += f"  ·  Game: {g_label}"
 
         if not sessions:
-            scope = f" for {exercise_type}" if exercise_type else f" for {game_label(game_id)}" if game_id else ""
+            scope = f" for {display_name(exercise_type)}" if exercise_type else f" for {game_label(game_id)}" if game_id else ""
             raise HTTPException(404, f"No sessions found in the selected date range{scope}")
 
         # Filter slug folded into the filename too (not just the download
@@ -863,7 +868,7 @@ def build_report_sync(
                 Spacer(1, 8),
                 st["metric_row"]([
                     ("Total Reps",     str(total_reps)),
-                    ("Recovery Score", f"{rec_score:.1f}%"),
+                    ("Exercises",      str(len({exercise_key(x.exercise_type) for x in exercise_sessions}))),
                     ("Improvement",    f"{improvement:+.1f}%"),
                 ]),
                 Spacer(1, 22),
@@ -936,8 +941,8 @@ def build_report_sync(
             for s in exercise_sessions[-10:]:
                 rows.append([
                     Paragraph(s.id[:8], st["table_cell"]),
-                    Paragraph(_local(s.start_time).strftime("%Y-%m-%d"), st["table_cell"]),
-                    Paragraph(s.exercise_type[:20], st["table_cell"]),
+                    Paragraph(_loc(s.start_time).strftime("%Y-%m-%d"), st["table_cell"]),
+                    Paragraph(display_name(s.exercise_type), st["table_cell"]),
                     Paragraph(f"{s.accuracy_percentage:.1f}%", st["table_cell"]),
                     Paragraph(f"{s.average_rom:.1f}°", st["table_cell"]),
                     Paragraph(str(s.completed_reps), st["table_cell"]),
@@ -965,7 +970,7 @@ def build_report_sync(
                 result = {"target": "Target reached", "time": "Time up", "manual": "Stopped early"}.get(reason, reason)
                 rows.append([
                     Paragraph(s.id[:8], st["table_cell"]),
-                    Paragraph(_local(s.start_time).strftime("%Y-%m-%d"), st["table_cell"]),
+                    Paragraph(_loc(s.start_time).strftime("%Y-%m-%d"), st["table_cell"]),
                     Paragraph(game_label(sd.get("game_id"))[:20], st["table_cell"]),
                     Paragraph(str(game_steps(s)), st["table_cell"]),
                     Paragraph(f"{game_left_steps(s)} / {game_right_steps(s)}", st["table_cell"]),
@@ -1120,11 +1125,11 @@ def _session_notes(s: SessionModel, rs: dict, rep_joints: list, names: list) -> 
     return notes[:6]
 
 
-def build_session_report_sync(patient_id: str, session_id: str, tz_name: str | None = None) -> str:
+def build_session_report_sync(patient_id: str, session_id: str, zone=None) -> str:
     """Detailed report for a single session — one game round or one
     exercise session, shown in full rather than averaged into a period
     report. Pure sync function, same executor-safety note as build_report_sync."""
-    _TZ.set(_resolve_tz(tz_name))
+    _ZONE.zone = zone
     with get_db() as db:
         p = db.query(Patient).filter(Patient.id == patient_id).first()
         if not p:
@@ -1152,11 +1157,11 @@ def build_session_report_sync(patient_id: str, session_id: str, tz_name: str | N
         )
         st = _pdf_style_kit(doc.width)
 
-        title_label = game_label(sd.get("game_id")) if is_game else s.exercise_type
+        title_label = game_label(sd.get("game_id")) if is_game else display_name(s.exercise_type)
         story = [
             Paragraph("NovaMotion", st["title"]),
             Paragraph(
-                f"Session Report — {title_label}  ·  {_local(s.start_time).strftime('%Y-%m-%d %H:%M')}  ·  {s.id}",
+                f"Session Report — {title_label}  ·  {_loc(s.start_time).strftime('%Y-%m-%d %H:%M')}  ·  {s.id}",
                 st["subtitle"],
             ),
             Spacer(1, 14),
@@ -1165,6 +1170,7 @@ def build_session_report_sync(patient_id: str, session_id: str, tz_name: str | N
         story += _patient_info_block(p, st, doc.width)
 
         story += [st["section_header"]("Session Overview"), Spacer(1, 12)]
+        story += _plan_blocks(sd.get("plan"), st)
         if is_game and is_balloon_session(s):
             story += _balloon_session_blocks(s, st)
         elif is_game:
@@ -1188,12 +1194,22 @@ def build_session_report_sync(patient_id: str, session_id: str, tz_name: str | N
                 st["metric_row"]([
                     ("Target Steps",     str(target) if target else "—"),
                     ("Lives Remaining",  str(lives) if lives is not None else "—"),
-                    ("Recovery Score",   f"{s.recovery_score:.1f}%" if s.recovery_score else "—"),
                 ]),
                 Spacer(1, 8),
                 st["metric_row"]([
                     ("Crouches",   str(sum(1 for e in (sd.get("events") or []) if e.get("type") == "CROUCH"))),
                     ("Side Moves", str(sum(1 for e in (sd.get("events") or []) if e.get("type") in ("LEFT", "RIGHT")))),
+                    # knee-lift line on the camera view (sessions from the new Runner view)
+                    ("Knee Lift",  f"{sd.get('knee_lift_steps')}/{sd.get('knee_lift_counted')} steps"
+                                   if sd.get("knee_lift_counted") else "—"),
+                ]),
+                Spacer(1, 8),
+                st["metric_row"]([
+                    ("Obstacles",  {"both": "Side-step + crouch", "side": "Side-step only", "crouch": "Crouch only",
+                                    "none": "None (stepping)"}.get((sd.get("options") or {}).get("obstacles"), "—")),
+                    ("Spacing",    {"normal": "Normal", "wide": "Wide"}.get((sd.get("options") or {}).get("spacing"), "—")),
+                    ("Knee Line",  str((sd.get("options") or {}).get("knee_lift") or "—").capitalize()),
+                    ("Side Step",  str((sd.get("options") or {}).get("step_size") or "—").capitalize()),
                 ]),
                 Spacer(1, 22),
             ]
@@ -1210,17 +1226,20 @@ def build_session_report_sync(patient_id: str, session_id: str, tz_name: str | N
                 return f"{v:.1f}{suffix}" if v else "N/A"
 
             avg_rom_v = rs["rom"] if rs["rom"] is not None else s.average_rom
+            _m = [e.dtw_score for e in _att if e.dtw_score is not None]
+            match_v = f"{sum(_m) / len(_m):.0f}%" if _m else "No baseline"
             story += [
                 st["metric_row"]([
-                    ("Exercise", s.exercise_type[:24]),
+                    ("Exercise", display_name(s.exercise_type)),
                     ("Duration", f"{s.duration_seconds}s" if s.duration_seconds else "—"),
-                    ("Reps",     f"{s.completed_reps}/{s.total_reps}"),
+                    ("Reps",     f"{s.completed_reps}/{s.total_reps}" if s.total_reps
+                                 else f"{s.completed_reps} in {_clock(s.duration_seconds or 0)}"),
                 ]),
                 Spacer(1, 8),
                 st["metric_row"]([
                     ("Accuracy",       f"{s.accuracy_percentage:.1f}%"),
                     ("Avg ROM",        f"{avg_rom_v:.1f}°" if avg_rom_v else "N/A"),
-                    ("Recovery Score", f"{s.recovery_score:.1f}%"),
+                    ("Baseline Match", match_v),
                 ]),
                 Spacer(1, 8),
                 st["metric_row"]([
@@ -1249,6 +1268,7 @@ def build_session_report_sync(patient_id: str, session_id: str, tz_name: str | N
             _hand = _is_hand_exercise(s.exercise_type)
             _show_bal = (not _hand) and any(r["bal"] is not None for r in _rs["rows"])
             _show_st = _rs["has_stats"]
+            _show_match = any(er.dtw_score is not None for er in attempts)
 
             def _c(v):
                 return Paragraph(f"{v:.0f}" if v is not None else "—", st["table_cell"])
@@ -1269,6 +1289,8 @@ def build_session_report_sync(patient_id: str, session_id: str, tz_name: str | N
                     row += [_c(r["stab"]), _c(r["smooth"])]
                 if _show_bal:
                     row.append(_c(r["bal"]))
+                if _show_match:
+                    row.append(_c(er.dtw_score))
                 row += [
                     Paragraph("Yes" if er.is_completed else "<b>No</b>", st["table_cell"]),
                     Paragraph(er.feedback or "—", st["table_cell"]),
@@ -1280,6 +1302,8 @@ def build_session_report_sync(patient_id: str, session_id: str, tz_name: str | N
                 _hdr += ["Stability", "Smooth"]; _w += [0.10, 0.10]
             if _show_bal:
                 _hdr += ["Balance"]; _w += [0.09]
+            if _show_match:
+                _hdr += ["Match"]; _w += [0.08]
             _hdr += ["Done", "Feedback"]; _w += [0.08, 0.0]
             _w[-1] = round(1.0 - sum(_w), 3)
             tbl = st["data_table"](_hdr, rows, _w)
@@ -1291,7 +1315,9 @@ def build_session_report_sync(patient_id: str, session_id: str, tz_name: str | N
                           f"&nbsp;·&nbsp; ROM = "
                           + ("average curl of the 4 fingers (thumb not counted) in that rep."
                              if _hand else "highest angle reached in that rep.")
-                          + ("<br/>Stability / Smooth / Balance = average during that rep only." if _show_st else ""),
+                          + ("<br/>Stability / Smooth / Balance = average during that rep only." if _show_st else "")
+                          + ("<br/>Match = how closely the rep's angle curve follows the therapist baseline (0-100)."
+                             if _show_match else ""),
                           st["body"]),
                 Spacer(1, 8),
                 tbl,
@@ -1327,6 +1353,34 @@ def build_session_report_sync(patient_id: str, session_id: str, tz_name: str | N
                           st["body"]),
                 Spacer(1, 8),
                 tbl,
+                Spacer(1, 22),
+            ]
+
+        # Timed cues shown to the patient during the session (Stage 7), with when they appeared.
+        cues = [c for c in (sd.get("cues") or []) if isinstance(c, dict) and c.get("message")][:60]
+        if cues:
+            def _mmss(t):
+                t = int(t or 0)
+                return f"{t // 60:02d}:{t % 60:02d}"
+            rows = [[Paragraph(_mmss(c.get("t")), st["table_cell"]),
+                     Paragraph(str(c.get("rep") or c.get("attempt")
+                                   or ("Posture" if c.get("kind") == "posture" else "—")), st["table_cell"]),
+                     Paragraph(str(c["message"]), st["table_cell"])] for c in cues]
+            story += [
+                st["section_header"]("Cues During the Session"), Spacer(1, 8),
+                st["data_table"](["Time", "Rep", "Cue"], rows, [0.14, 0.12, 0.74]),
+                Spacer(1, 22),
+            ]
+
+        tn = sd.get("therapist_notes") or {}
+        if tn.get("text"):
+            by = f" — {tn['by_name']}" if tn.get("by_name") else ""
+            story += [
+                st["section_header"]("Therapist Notes"), Spacer(1, 8),
+                Paragraph(str(tn["text"]).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                          .replace("\n", "<br/>"), st["body"]),
+                Spacer(1, 4),
+                Paragraph(f"<font color='#888888'>{(tn.get('at') or '')[:10]}{by}</font>", st["body"]),
                 Spacer(1, 22),
             ]
 

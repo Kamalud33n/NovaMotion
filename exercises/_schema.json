@@ -1,0 +1,639 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "novamotion/exercises/_schema.json",
+  "title": "NovaMotion exercise config",
+  "description": "One file per exercise. Structural rules live here; cross-field rules (landmark names, sides, known limits, weights) are enforced by exercises/validator.py. Side names (left_/right_) are the PATIENT'S real side. Tracking uses MediaPipe Pose (33 landmarks) plus derived points; it is not clinically validated.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "id",
+    "name",
+    "category",
+    "support",
+    "tracker",
+    "camera_view",
+    "start_position",
+    "sides",
+    "joints",
+    "rep_detection",
+    "cues",
+    "required_landmarks",
+    "visibility",
+    "baseline",
+    "session"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{1,63}$",
+      "description": "Must equal the file name without .json."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100
+    },
+    "legacy_names": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100
+      },
+      "description": "exercise_type strings already stored in sessions/recordings that mean this exercise."
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 500
+    },
+    "muscles": {
+      "type": "array",
+      "maxItems": 6,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 60
+      },
+      "description": "Main muscles the movement works (shown to the therapist)."
+    },
+    "category": {
+      "enum": [
+        "lower_body",
+        "shoulder",
+        "elbow",
+        "trunk",
+        "balance",
+        "game",
+        "hand"
+      ]
+    },
+    "support": {
+      "enum": [
+        "supported",
+        "experimental",
+        "unsupported"
+      ],
+      "description": "unsupported = hidden from patients; experimental = shown with a warning."
+    },
+    "support_note": {
+      "type": "string",
+      "maxLength": 300
+    },
+    "movement_tags": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/movement_tag"
+      }
+    },
+    "tracker": {
+      "enum": [
+        "pose",
+        "hands"
+      ]
+    },
+    "camera_view": {
+      "enum": [
+        "front",
+        "side",
+        "any"
+      ]
+    },
+    "start_position": {
+      "enum": [
+        "standing",
+        "seated",
+        "supine"
+      ],
+      "description": "supine is accepted only so it can be marked unsupported."
+    },
+    "sides": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "left",
+          "right",
+          "both"
+        ]
+      }
+    },
+    "joints": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/joint"
+      }
+    },
+    "rep_detection": {
+      "$ref": "#/$defs/rep_detection"
+    },
+    "targets": {
+      "$ref": "#/$defs/targets"
+    },
+    "scoring": {
+      "$ref": "#/$defs/scoring"
+    },
+    "cues": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/cue"
+      }
+    },
+    "required_landmarks": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "visibility": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "min_visibility",
+        "rule"
+      ],
+      "properties": {
+        "min_visibility": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "rule": {
+          "enum": [
+            "all",
+            "majority"
+          ]
+        }
+      }
+    },
+    "baseline": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file"
+      ],
+      "properties": {
+        "file": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^baselines/[a-z][a-z0-9_]*/[A-Za-z0-9_-]+\\.(npz|json)$",
+          "description": "Recorded baseline angle series; null until a therapist records one (Stage 5)."
+        }
+      }
+    },
+    "session": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "target_reps",
+        "time_limit_s"
+      ],
+      "properties": {
+        "target_reps": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 200
+        },
+        "time_limit_s": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3600,
+          "description": "0 = no limit."
+        }
+      }
+    },
+    "game": {
+      "$ref": "#/$defs/game"
+    },
+    "limitations": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 300
+      }
+    }
+  },
+  "$defs": {
+    "movement_tag": {
+      "enum": [
+        "flexion_extension",
+        "abduction",
+        "lateral_flexion",
+        "squat",
+        "balance",
+        "gait",
+        "reach",
+        "supine",
+        "forearm_rotation",
+        "hip_rotation",
+        "hand_finger"
+      ],
+      "description": "The last four are not reliable with 33 pose landmarks: a config carrying them can never be 'supported'."
+    },
+    "point_list": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 3,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "3 points = angle at the middle point. 2 points = segment angle against 'reference'."
+    },
+    "joint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "primary",
+        "points",
+        "rom"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,31}$"
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "primary": {
+          "type": "boolean",
+          "description": "Primary joints drive rep detection; several primaries are averaged."
+        },
+        "points": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "left": {
+              "$ref": "#/$defs/point_list"
+            },
+            "right": {
+              "$ref": "#/$defs/point_list"
+            },
+            "center": {
+              "$ref": "#/$defs/point_list"
+            }
+          }
+        },
+        "reference": {
+          "enum": [
+            "vertical",
+            "horizontal"
+          ]
+        },
+        "plane": {
+          "enum": [
+            "image_2d",
+            "image_3d",
+            "world_3d"
+          ],
+          "description": "image_2d = x,y of the frame; image_3d = x,y plus MediaPipe's relative z; world_3d = world landmarks in metres."
+        },
+        "rom": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "transform"
+          ],
+          "properties": {
+            "transform": {
+              "enum": [
+                "raw",
+                "inverted",
+                "abs_offset"
+              ]
+            },
+            "offset": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 180
+            }
+          }
+        },
+        "target_range_deg": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "min",
+            "max"
+          ],
+          "properties": {
+            "min": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 180
+            },
+            "max": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 180
+            }
+          }
+        }
+      }
+    },
+    "rep_detection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "method"
+      ],
+      "properties": {
+        "method": {
+          "enum": [
+            "peak_valley",
+            "none",
+            "engine"
+          ],
+          "description": "engine = a game's own code counts reps."
+        },
+        "signal": {
+          "enum": [
+            "primary_rom"
+          ]
+        },
+        "smoothing_window": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 15
+        },
+        "peak_pct": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1.5,
+          "description": "Rep counts at this fraction of target ROM."
+        },
+        "valley_pct": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1.5,
+          "description": "Re-arms at or below this fraction of target ROM..."
+        },
+        "drop_pct": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1.5,
+          "description": "...or after dropping this fraction of target below the peak."
+        },
+        "hysteresis_deg": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 45
+        },
+        "min_rep_duration_s": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 60
+        },
+        "max_rep_duration_s": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "exclusiveMinimum": 0,
+          "maximum": 300
+        },
+        "attempt_start_pct": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "attempt_rest_pct": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "incomplete_min_pct": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      }
+    },
+    "targets": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rom_deg",
+        "tolerance_pct"
+      ],
+      "properties": {
+        "rom_deg": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "default",
+            "min",
+            "max"
+          ],
+          "properties": {
+            "default": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 180
+            },
+            "min": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 180
+            },
+            "max": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 180
+            }
+          }
+        },
+        "tolerance_pct": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "What the target measures, shown on the session page (e.g. 'Knee bend')."
+        }
+      }
+    },
+    "scoring": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "weights"
+      ],
+      "properties": {
+        "weights": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "range",
+            "stability",
+            "smoothness",
+            "dtw"
+          ],
+          "properties": {
+            "range": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "stability": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "smoothness": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "dtw": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            }
+          }
+        }
+      }
+    },
+    "cue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "when",
+        "message",
+        "cooldown_s"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,47}$"
+        },
+        "group": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,31}$",
+          "description": "Within a group, list order is priority; only the first matching cue fires."
+        },
+        "when": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "metric",
+            "op",
+            "value"
+          ],
+          "properties": {
+            "metric": {
+              "type": "string",
+              "pattern": "^(rom_pct|stability|smoothness|balance|angle:[a-z][a-z0-9_]*)$",
+              "description": "rom_pct = % of target ROM; angle:<joint id> = that joint's angle in degrees."
+            },
+            "op": {
+              "enum": [
+                "<",
+                "<=",
+                ">",
+                ">=",
+                "inside",
+                "outside"
+              ]
+            },
+            "value": {
+              "type": [
+                "number",
+                "array"
+              ],
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "number"
+              }
+            },
+            "phase": {
+              "enum": [
+                "any",
+                "moving",
+                "peak",
+                "valley",
+                "rep_end"
+              ]
+            },
+            "for_s": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 30
+            }
+          }
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "cooldown_s": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 600
+        },
+        "severity": {
+          "enum": [
+            "info",
+            "warn"
+          ]
+        }
+      }
+    },
+    "game": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "engine",
+        "target_metric",
+        "target_label",
+        "target_default"
+      ],
+      "properties": {
+        "engine": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "description": "Key in game/registry.py GAMES. Game logic stays in code (flagged gap)."
+        },
+        "target_metric": {
+          "enum": [
+            "reps",
+            "steps"
+          ]
+        },
+        "target_label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "target_default": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000
+        }
+      }
+    }
+  }
+}

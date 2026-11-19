@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "id": "rehab_runner",
+  "name": "Rehab Runner",
+  "legacy_names": [
+    "Game: Rehab Runner",
+    "Game: rehab_runner"
+  ],
+  "description": "Step-driven runner - step in place to advance, side-step to dodge, crouch under obstacles.",
+  "muscles": [
+    "Hip flexors",
+    "Quadriceps",
+    "Calf muscles",
+    "Hip abductors (side-steps)"
+  ],
+  "category": "game",
+  "support": "supported",
+  "movement_tags": [
+    "gait",
+    "squat"
+  ],
+  "tracker": "pose",
+  "camera_view": "front",
+  "start_position": "standing",
+  "sides": [
+    "both"
+  ],
+  "joints": [],
+  "rep_detection": {
+    "method": "engine"
+  },
+  "cues": [],
+  "required_landmarks": [
+    "left_shoulder",
+    "right_shoulder",
+    "left_hip",
+    "right_hip",
+    "left_knee",
+    "right_knee",
+    "left_ankle",
+    "right_ankle"
+  ],
+  "visibility": {
+    "min_visibility": 0.3,
+    "rule": "majority"
+  },
+  "baseline": {
+    "file": null
+  },
+  "session": {
+    "target_reps": null,
+    "time_limit_s": 0
+  },
+  "game": {
+    "engine": "rehab_runner",
+    "target_metric": "steps",
+    "target_label": "Target Steps",
+    "target_default": 30
+  },
+  "limitations": [
+    "Game logic lives in code (game/rehab_runner/worker.py); only its settings are config.",
+    "Obstacles can be limited to side-steps or crouches, or turned off (stepping only), and spaced wider.",
+    "Stepping and crouching challenge balance: stand near a support and supervise patients at risk of falling.",
+    "Not clinically validated; use as guidance only."
+  ]
+}

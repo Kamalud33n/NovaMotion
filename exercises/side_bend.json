@@ -1,0 +1,168 @@
+{
+  "schema_version": 1,
+  "id": "side_bend",
+  "name": "Trunk Side Bend (Obliques)",
+  "legacy_names": [
+    "Trunk Side Bend (Obliques)",
+    "Side Bend"
+  ],
+  "description": "Standing side bend, measured as the lean of the line from mid-hips to mid-shoulders.",
+  "muscles": [
+    "Internal and external obliques",
+    "Quadratus lumborum"
+  ],
+  "category": "trunk",
+  "support": "supported",
+  "movement_tags": [
+    "lateral_flexion"
+  ],
+  "tracker": "pose",
+  "camera_view": "front",
+  "start_position": "standing",
+  "sides": [
+    "both"
+  ],
+  "joints": [
+    {
+      "id": "trunk",
+      "label": "Trunk lean",
+      "primary": true,
+      "points": {
+        "center": [
+          "pelvis_center",
+          "neck_base"
+        ]
+      },
+      "reference": "vertical",
+      "plane": "image_2d",
+      "rom": {
+        "transform": "raw"
+      }
+    },
+    {
+      "id": "pelvis",
+      "label": "Hip line",
+      "primary": false,
+      "points": {
+        "center": [
+          "left_hip",
+          "right_hip"
+        ]
+      },
+      "reference": "horizontal",
+      "plane": "image_2d",
+      "rom": {
+        "transform": "raw"
+      }
+    }
+  ],
+  "rep_detection": {
+    "method": "peak_valley",
+    "signal": "primary_rom",
+    "smoothing_window": 3,
+    "peak_pct": 0.8,
+    "valley_pct": 0.55,
+    "drop_pct": 0.35,
+    "hysteresis_deg": 0,
+    "min_rep_duration_s": 0,
+    "max_rep_duration_s": null,
+    "attempt_start_pct": 0.15,
+    "attempt_rest_pct": 0.08,
+    "incomplete_min_pct": 0.3
+  },
+  "targets": {
+    "rom_deg": {
+      "default": 25,
+      "min": 10,
+      "max": 60
+    },
+    "tolerance_pct": 0.15,
+    "label": "Side lean"
+  },
+  "scoring": {
+    "weights": {
+      "range": 0.42,
+      "stability": 0.14,
+      "smoothness": 0.14,
+      "dtw": 0.3
+    }
+  },
+  "cues": [
+    {
+      "id": "reach_target",
+      "group": "rep_feedback",
+      "message": "Bend a little further",
+      "cooldown_s": 0,
+      "severity": "info",
+      "when": {
+        "metric": "rom_pct",
+        "op": "<",
+        "value": 90,
+        "phase": "rep_end"
+      }
+    },
+    {
+      "id": "keep_steady",
+      "group": "rep_feedback",
+      "message": "Keep body steady",
+      "cooldown_s": 0,
+      "severity": "info",
+      "when": {
+        "metric": "stability",
+        "op": "<",
+        "value": 70,
+        "phase": "rep_end"
+      }
+    },
+    {
+      "id": "move_smoother",
+      "group": "rep_feedback",
+      "message": "Move smoother",
+      "cooldown_s": 0,
+      "severity": "info",
+      "when": {
+        "metric": "smoothness",
+        "op": "<",
+        "value": 70,
+        "phase": "rep_end"
+      }
+    },
+    {
+      "id": "hips_level",
+      "group": "posture",
+      "message": "Keep your hips level",
+      "cooldown_s": 8,
+      "severity": "warn",
+      "when": {
+        "metric": "angle:pelvis",
+        "op": ">",
+        "value": 10,
+        "phase": "any",
+        "for_s": 1.0
+      }
+    }
+  ],
+  "required_landmarks": [
+    "left_shoulder",
+    "right_shoulder",
+    "left_hip",
+    "right_hip"
+  ],
+  "visibility": {
+    "min_visibility": 0.3,
+    "rule": "majority"
+  },
+  "baseline": {
+    "file": null
+  },
+  "session": {
+    "target_reps": 10,
+    "time_limit_s": 60
+  },
+  "limitations": [
+    "Angles are measured in the 2D camera image, so movement toward or away from the camera reads smaller than it is.",
+    "Film from the front. A bend to either side counts as one rep.",
+    "The spine curve is estimated from the hips and shoulders, so the bend is measured for the trunk as a whole.",
+    "Not clinically validated; use as guidance only."
+  ]
+}

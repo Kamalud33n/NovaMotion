@@ -73,8 +73,11 @@ function renderGameHud(game) {
 function updateGameHud(data) {
     const progress = data.target_progress || 0;
     const target = data.target_steps;
-    hudText('gameTargetDisplay', `${progress} / ${target != null ? target : '∞'}`);
-    hudWidth('gameTargetProgress', target ? Math.min(100, (progress / target) * 100) : 0);
+    hudText('gameTargetDisplay', target != null ? `${progress} / ${target}` : `${progress}`);
+    // timed game (no target): the bar shows how much of the time has gone
+    const dur = data.duration_seconds, rem = data.remaining_seconds;
+    hudWidth('gameTargetProgress', target ? Math.min(100, (progress / target) * 100)
+        : (dur && rem != null ? Math.min(100, ((dur - rem) / dur) * 100) : 0));
     currentGame().hud(data);
 }
 

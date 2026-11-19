@@ -3,11 +3,26 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Patients - MedNova Therapy System</title>
+    <title>Patients - {{ app_name }}</title>
     <link rel="stylesheet" href="/static/style.css?v=2">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/cropperjs/1.6.1/cropper.min.css">
+    <style>
+        .profile-consent { margin: 4px 0 14px; }
+        .consent-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 999px;
+            font-size: 12.5px; background: var(--surface-alt); color: var(--text-secondary); }
+        .consent-chip.ok { background: var(--accent-tint); color: var(--dark-green); }
+        .recent-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
+        .recent-head h5 { margin: 0; }
+        .profile-links { display: flex; gap: 14px; }
+        .profile-links a { font-size: 13px; font-weight: 500; color: var(--medical-green); text-decoration: none; }
+        .profile-links a:hover { text-decoration: underline; }
+        .recent-sessions .session-item { display: grid; grid-template-columns: minmax(0, 1fr) auto 48px 72px; gap: 12px; align-items: center; }
+        .session-review { text-align: right; font-size: 12.5px; font-weight: 500; color: var(--medical-green); text-decoration: none; white-space: nowrap; }
+        .session-review i { font-size: 9px; }
+        .recent-sessions .session-accuracy { text-align: right; }
+    </style>
 </head>
 <body>
     <!-- Loading Overlay -->
@@ -20,31 +35,7 @@
 
     <div class="app-container">
         <!-- Sidebar -->
-        <aside class="sidebar glass-effect">
-            <div class="sidebar-header">
-                <div class="logo-container">
-                    <img class="logo-icon" src="/assets/logo.png?v=2" alt="MedNova logo" width="44" height="44">
-                    <div class="logo-text">
-                        <span class="logo-title">MedNova</span>
-                        <span class="logo-subtitle">Therapy System</span>
-                    </div>
-                </div>
-            </div>
-            <nav class="sidebar-nav">
-                <a href="/dashboard" class="nav-item"><i class="fas fa-th-large"></i><span>Dashboard</span></a>
-                <a href="/patients"  class="nav-item active"><i class="fas fa-users"></i><span>Patients</span></a>
-                <a href="/session"   class="nav-item"><i class="fas fa-video"></i><span>Start Session</span></a>
-                <a href="/reports"   class="nav-item"><i class="fas fa-file-alt"></i><span>Reports</span></a>
-                <a href="/analytics" class="nav-item"><i class="fas fa-chart-line"></i><span>Analysis</span></a>
-                <a href="/settings"        class="nav-item"><i class="fas fa-cog"></i><span>Settings</span></a>
-            </nav>
-            <div class="sidebar-footer">
-                <div class="status-indicator">
-                    <span class="status-dot" id="systemDot"></span>
-                    <span class="status-text" id="systemStatusText">Checking...</span>
-                </div>
-            </div>
-        </aside>
+        {% include "partials/sidebar.html" %}
 
         <!-- Main Content -->
         <main class="main-content">
@@ -59,7 +50,7 @@
                     </div>
                 </div>
                 <div class="top-bar-right">
-                    <button class="logout-btn" onclick="handleLogout()">
+                    <button class="logout-btn" onclick="handleLogout()" title="Sign out" aria-label="Sign out">
                         <i class="fas fa-sign-out-alt"></i>
                     </button>
                 </div>
@@ -274,21 +265,11 @@
             searchTimer = setTimeout(loadPatients, 300);
         });
 
-        await Promise.all([checkHealth(), loadPatients()]);
+        await loadPatients();
+        const openId = new URLSearchParams(location.search).get('open');
+        if (openId) viewPatient(openId);
     });
 
-    async function checkHealth() {
-        try {
-            const d = await (await fetch('/api/health')).json();
-            const dot     = document.getElementById('systemDot');
-            const sysText = document.getElementById('systemStatusText');
-            const ok = d.status === 'healthy';
-            dot.className       = 'status-dot ' + (ok ? 'online' : 'offline');
-            sysText.textContent = ok ? 'System Online' : 'System Error';
-        } catch {
-            document.getElementById('systemStatusText').textContent = 'Offline';
-        }
-    }
 
     // Load + render patients
     async function loadPatients() {
@@ -626,19 +607,34 @@
                 ? `<img src="data:image/jpeg;base64,${p.photo}" alt="${escapeHtml(p.name)}">`
                 : initials;
 
-            const sessions = p.sessions || [];
+            const sessions = [...(p.sessions || [])].sort((a, b) => String(b.date).localeCompare(String(a.date)));
+            const pid = encodeURIComponent(p.id);
             const sessionsHtml = sessions.length
-                ? sessions.slice(0, 5).map(s => {
-                    const d = parseServerDate(s.start_time);
+                ? sessions.slice(0, 6).map(s => {
+                    // /api/patients/{id} sends session_summary(): "date" ("YYYY-MM-DD HH:MM") and "accuracy"
+                    const d = parseServerDate(s.date ? s.date.replace(' ', 'T') : null);
                     const dateLabel = d ? d.toLocaleDateString() : '—';
+                    const acc = (!s.is_game_session && s.accuracy != null) ? `${Math.round(Number(s.accuracy))}%` : '–';
+                    const review = (!s.is_game_session || s.recorded)
+                        ? `<a class="session-review" href="/review?patient=${pid}&session=${encodeURIComponent(s.session_id)}" title="Open review">Review <i class="fas fa-chevron-right"></i></a>`
+                        : '<span class="session-review"></span>';
                     return `
                     <div class="session-item">
-                        <span class="session-exercise">${escapeHtml(s.exercise_type)}</span>
+                        <span class="session-exercise">${escapeHtml(s.exercise_name || s.exercise_type)}</span>
                         <span class="session-date">${dateLabel}</span>
-                        <span class="session-accuracy">${Number(s.accuracy_percentage ?? 0).toFixed(1)}%</span>
+                        <span class="session-accuracy">${acc}</span>
+                        ${review}
                     </div>`;
                 }).join('')
                 : `<div class="empty-sub" style="padding:12px 0;">No sessions yet</div>`;
+            const consentHtml = p.keypoint_consent
+                ? `<span class="consent-chip ok" title="Recorded ${p.keypoint_consent_at ? new Date(p.keypoint_consent_at).toLocaleDateString() : ''}"><i class="fas fa-check-circle"></i> Movement recording consent</span>`
+                : `<span class="consent-chip"><i class="fas fa-info-circle"></i> No recording consent: sessions are scored but not saved for review</span>`;
+            const linksHtml = `
+                <div class="profile-links">
+                    <a href="/analytics?patient=${pid}"><i class="fas fa-chart-line"></i> Progress</a>
+                    <a href="/reports?patient=${pid}"><i class="fas fa-file-alt"></i> Reports</a>
+                </div>`;
 
             // Build the detail rows, skipping any field the patient doesn't have
             const detailRow = (label, value) => value
@@ -664,6 +660,7 @@
                         <span class="status-badge ${p.is_active ? 'active' : 'inactive'}">${p.is_active ? 'Active' : 'Inactive'}</span>
                     </div>
                 </div>
+                <div class="profile-consent">${consentHtml}</div>
                 <div class="patient-meta profile-contact-meta">
                     ${p.phone ? `<span><i class="fas fa-phone"></i> ${escapeHtml(p.phone)}</span>` : ''}
                     ${p.email ? `<span><i class="fas fa-envelope"></i> ${escapeHtml(p.email)}</span>` : ''}
@@ -672,11 +669,11 @@
                 </div>
                 ${detailsHtml ? `<div class="profile-details">${detailsHtml}</div>` : ''}
                 <div class="recent-sessions">
-                    <h5>Recent Sessions</h5>
+                    <div class="recent-head"><h5>Recent Sessions</h5>${linksHtml}</div>
                     ${sessionsHtml}
                 </div>
             `;
-            document.getElementById('viewModalStartSessionBtn').href = `/session?patient_id=${p.id}`;
+            document.getElementById('viewModalStartSessionBtn').href = `/session?patient=${encodeURIComponent(p.id)}`;
             document.getElementById('viewModal').classList.add('active');
         } catch (e) {
             console.error('viewPatient:', e);

@@ -94,9 +94,27 @@ async def recording_detail(patient_id: str, recording_id: str,
     return JSONResponse(meta)
 
 
+def _stabilized_pose(data, meta: Optional[Dict[str, Any]], idx):
+    """Stage 3 display stabiliser over the rows being returned (the One Euro filter and the
+    hold timer work on the real timestamps, so down-sampled rows are fine): returns
+    (pose (n, 33, 4) in frame units, state (n, 33))."""
+    from core.filters.stabilizer import stabilize_series
+    cap = (meta or {}).get("capture") or {}
+    fw, fh = cap.get("frame_width"), cap.get("frame_height")
+    aspect = (float(fw) / float(fh)) if fw and fh else 16 / 9
+    pose = np.array(data["pose"][idx], dtype=float)
+    pose[..., 0] *= aspect
+    pose[..., 2] *= aspect
+    world = np.array(data["world"][idx], dtype=float) if "world" in data.files else None
+    out, state = stabilize_series(pose, np.array(data["t"][idx], dtype=float), world)
+    out[..., 0] /= aspect
+    out[..., 2] /= aspect
+    return out, state
+
+
 def _read_series(patient_id: str, recording_id: str, start: int, end: Optional[int],
                  step: Optional[int], landmarks: bool, patient_sides: bool = False,
-                 meta: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+                 meta: Optional[Dict[str, Any]] = None, stabilize: bool = False) -> Dict[str, Any]:
     cfg = KeypointConfig.from_env()
     path = recording_path(cfg, patient_id, recording_id)
     with np.load(path) as data:                       # arrays are read lazily, only what is asked for
@@ -123,10 +141,20 @@ def _read_series(patient_id: str, recording_id: str, start: int, end: Optional[i
         }
         if landmarks:
             name = "pose" if "pose" in data.files else "hands"
-            arr = data[name][idx].astype(np.float32)
+            states = None
+            if stabilize and name == "pose":
+                stab, states = _stabilized_pose(data, meta, idx)
+                arr = stab.astype(np.float32)
+            else:
+                arr = data[name][idx].astype(np.float32)
             swapped = name == "pose" and pose_names_swapped(meta or {})
             if patient_sides and swapped:
                 arr = swap_pose_sides(arr)
+                if states is not None:
+                    states = swap_pose_sides(states[..., None])[..., 0]
+            if states is not None:
+                # 1 = visible, 2 = held (briefly hidden, last good position), 0 = hidden
+                out["states"] = states.astype(int).tolist()
             out["landmarks_name"] = name
             out["sides"] = "patient" if (patient_sides or not swapped) else "raw_mediapipe"
             out["landmarks"] = np.where(np.isfinite(arr), np.round(arr, 4), None).tolist()
@@ -142,6 +170,9 @@ async def recording_series(
     landmarks: bool = Query(False, description="also return pose (33x4) or hands (2x21x3) per frame"),
     sides: str = Query("raw", description="raw = MediaPipe order as stored (pose left_* = patient's right); "
                                           "patient = pose left/right swapped so 'left' is the patient's left"),
+    stabilize: bool = Query(False, description="pose only: apply the Stage 3 display stabiliser (smoothing, "
+                                               "hold last good position, bone-length check) and return "
+                                               "'states' per point; for replay, not for analysis"),
     me: CurrentUser = Depends(require_clinical),
 ):
     """Time series for the labelling timeline: t (seconds from the first frame), t0 (absolute
@@ -154,7 +185,7 @@ async def recording_series(
     meta = await run_in_threadpool(_require_recording, me, patient_id, recording_id)
     try:
         body = await run_in_threadpool(_read_series, patient_id, recording_id, start, end, step,
-                                       landmarks, sides == "patient", meta)
+                                       landmarks, sides == "patient", meta, stabilize)
     except (OSError, ValueError, KeyError) as exc:
         print(f"Recordings: could not read {recording_id}: {exc}")
         raise HTTPException(500, "Recording could not be read")

@@ -13,10 +13,126 @@ from services.helpers import game_result_line
 from services.keypoints import lifecycle
 from services.labeling import rep_scores
 from services.user_context import get_context
+from services.timeutil import iso_utc, local_day_start_utc, local_today, to_local, to_utc_naive, utc_now, viewer_zone
 
 router = APIRouter()
 
 RATINGS = {"good", "bad", "worst"}
+
+
+def _recording_id(session_data: Dict[str, Any]):
+    """The keypoint recording saved with this session, or None (no consent, not recorded,
+    or purged). Only coordinates are recorded, never video."""
+    rec = (session_data or {}).get("recording")
+    if isinstance(rec, dict) and rec.get("recording_id") and not rec.get("deleted"):
+        return str(rec["recording_id"])
+    return None
+
+
+def _current_name(exercise_type):
+    from exercises.registry import get_registry
+    cfg = get_registry().find(exercise_type or "")
+    return cfg["name"] if cfg else exercise_type
+
+
+def _session_match(s):
+    vals = [r.dtw_score for r in s.exercise_results if r.dtw_score is not None]
+    return round(sum(vals) / len(vals), 1) if vals else None
+
+
+@router.get("/api/sessions/{patient_id}/{session_id}/review")
+async def session_review(patient_id: str, session_id: str, me: CurrentUser = Depends(require_clinical)):
+    """Everything the review page needs for one saved session: summary, per-attempt results,
+    timed cues and the recording to replay."""
+    from exercises.registry import get_registry
+    from routers.exercises import public_config
+
+    with get_db() as db:
+        get_owned_patient(db, patient_id, me)
+        s = (db.query(SessionModel)
+             .filter(SessionModel.id == session_id, SessionModel.patient_id == patient_id)
+             .first())
+        if s is None:
+            raise HTTPException(404, "Session not found")
+        sd = s.session_data or {}
+        attempts = sorted(s.exercise_results, key=lambda r: r.repetition_number)
+        cfg = get_registry().find(s.exercise_type or "")
+        return JSONResponse({
+            "session_id":          s.id,
+            "patient_id":          s.patient_id,
+            "patient_name":        s.patient.name if s.patient else None,
+            "exercise_type":       s.exercise_type,
+            "exercise_name":       _current_name(s.exercise_type),   # today's name
+            "start_time":          iso_utc(s.start_time),
+            "duration_seconds":    s.duration_seconds,
+            "total_reps":          s.total_reps,
+            "completed_reps":      s.completed_reps,
+            "accuracy_percentage": s.accuracy_percentage,
+            "average_rom":         s.average_rom,
+            "is_game_session":     sd.get("mode") == "game",
+            "side":                sd.get("side"),
+            "attempts": [{"n": r.repetition_number, "score": r.accuracy, "rom": r.rom_achieved,
+                          "speed": r.speed, "feedback": r.feedback, "done": bool(r.is_completed),
+                          "match": r.dtw_score}
+                         for r in attempts],
+            "cues":                sd.get("cues") or [],          # [{t, rep, message}] (sessions saved from now on)
+            "rep_auto_scores":     sd.get("rep_auto_scores"),
+            "recording_id":        _recording_id(sd),
+            "exercise":            public_config(cfg) if cfg else None,
+            "notes":               sd.get("therapist_notes"),     # {text, by_name, at} or None
+            "target_rom":          sd.get("target_rom"),          # ROM target used in the session (newer sessions)
+            "plan":                sd.get("plan"),                # planned time vs done, how it ended, target met
+            "earlier":             _earlier_sessions(db, s, cfg),
+        })
+
+
+def _earlier_sessions(db, s, cfg, limit: int = 6):
+    """The patient's previous sessions of the same exercise (old names included), newest first."""
+    from exercises.registry import get_registry
+    if cfg is None or s.start_time is None:
+        return []
+    reg = get_registry()
+    rows = (db.query(SessionModel)
+            .filter(SessionModel.patient_id == s.patient_id, SessionModel.start_time < s.start_time)
+            .order_by(SessionModel.start_time.desc()).all())
+    out = []
+    for o in rows:
+        if (o.session_data or {}).get("mode") == "game":
+            continue
+        oc = reg.find(o.exercise_type or "")
+        if not oc or oc["id"] != cfg["id"]:
+            continue
+        out.append({"session_id": o.id, "date": iso_utc(o.start_time),
+                    "completed_reps": o.completed_reps, "total_reps": o.total_reps,
+                    "accuracy": o.accuracy_percentage, "rom": o.average_rom,
+                    "match": _session_match(o), "recorded": _recording_id(o.session_data or {}) is not None})
+        if len(out) >= limit:
+            break
+    return out
+
+
+@router.put("/api/sessions/{patient_id}/{session_id}/notes")
+async def save_session_notes(patient_id: str, session_id: str, payload: Dict[str, Any],
+                             me: CurrentUser = Depends(require_clinical)):
+    """Therapist's free-text note on one session (shown on the review page). Empty text clears it."""
+    text = str(payload.get("text") or "").strip()
+    if len(text) > 4000:
+        raise HTTPException(400, "Note is too long (4000 characters max)")
+    with get_db() as db:
+        get_owned_patient(db, patient_id, me)
+        s = (db.query(SessionModel)
+             .filter(SessionModel.id == session_id, SessionModel.patient_id == patient_id).first())
+        if s is None:
+            raise HTTPException(404, "Session not found")
+        sd = dict(s.session_data or {})          # new dict so the JSON column is saved
+        if text:
+            sd["therapist_notes"] = {"text": text, "by": me.id, "by_name": getattr(me, "full_name", None),
+                                     "at": iso_utc(utc_now())}
+        else:
+            sd.pop("therapist_notes", None)
+        s.session_data = sd
+        db.commit()
+        return JSONResponse({"success": True, "notes": sd.get("therapist_notes")})
 
 
 @router.get("/api/sessions/{patient_id}")
@@ -36,9 +152,8 @@ async def get_sessions(patient_id: str, me: CurrentUser = Depends(require_clinic
                 "session_id":          s.id,
                 "patient_id":          s.patient_id,
                 "exercise_type":       s.exercise_type,
-                # Stored as naive UTC — the trailing "Z" lets the browser localize it.
-                "start_time":          s.start_time.isoformat() + "Z",
-                "end_time":            s.end_time.isoformat() + "Z" if s.end_time else None,
+                "start_time":          iso_utc(s.start_time),
+                "end_time":            iso_utc(s.end_time),
                 "duration_seconds":    s.duration_seconds,
                 "total_reps":          s.total_reps,
                 "completed_reps":      s.completed_reps,
@@ -56,6 +171,10 @@ async def get_sessions(patient_id: str, me: CurrentUser = Depends(require_clinic
                 # reports don't need to know the session_data shape.
                 "is_game_session":     sd.get("mode") == "game",
                 "game_id":             sd.get("game_id"),
+                "match":               _session_match(s),     # baseline match 0-100, None without baseline
+                "exercise_name":       _current_name(s.exercise_type),   # today's name (old names merged)
+                "target_rom":          sd.get("target_rom"),  # ROM target used (sessions saved from now on)
+                "plan":                sd.get("plan"),        # planned time vs done (sessions saved from now on)
                 "target_steps":        sd.get("target_steps"),
                 "left_steps":          sd.get("left_steps"),
                 "right_steps":         sd.get("right_steps"),
@@ -63,6 +182,7 @@ async def get_sessions(patient_id: str, me: CurrentUser = Depends(require_clinic
                 "lives_remaining":     sd.get("lives_remaining"),
                 "finish_reason":       sd.get("finish_reason"),
                 "game_result":         game_result_line(s),   # per-game one-liner for the reports list
+                "recording_id":        _recording_id(sd),     # set when the movement was recorded (review page)
                 "joint_angles": [
                     {"joint_name": ja.joint_name, "angle": ja.angle_value,
                      "target": ja.target_angle, "is_correct": ja.is_correct}
@@ -101,16 +221,13 @@ async def save_session(payload: Dict[str, Any], me: CurrentUser = Depends(requir
             # fromisoformat() can't parse directly (only 3.11+ supports it).
             if v.endswith("Z"):
                 v = v[:-1] + "+00:00"
-            dt = datetime.datetime.fromisoformat(v)
-            # DB stores naive UTC: normalise any offset-aware value to UTC first.
-            if dt.tzinfo is not None:
-                dt = dt.astimezone(datetime.timezone.utc).replace(tzinfo=None)
-            return dt
+            # stored as naive UTC; pages and reports convert to the viewer's own time zone
+            return to_utc_naive(datetime.datetime.fromisoformat(v))
 
         sess = SessionModel(
             patient_id          = pid,
             exercise_type       = payload.get("exercise_type", "General Exercise"),
-            start_time          = _dt("start_time") or datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None),
+            start_time          = _dt("start_time") or utc_now(),
             end_time            = _dt("end_time"),
             duration_seconds    = payload.get("duration_seconds", 0),
             total_reps          = payload.get("total_reps", 0),
@@ -149,6 +266,7 @@ async def save_session(payload: Dict[str, Any], me: CurrentUser = Depends(requir
                 hold_duration      = er.get("hold_duration", 0.0),
                 compensation_score = er.get("compensation_score", 0.0),
                 is_completed       = er.get("is_completed", False),
+                dtw_score          = er.get("dtw_score"),            # Stage 6: match with the baseline (None = no baseline)
                 feedback           = er.get("feedback", ""),
             ))
 

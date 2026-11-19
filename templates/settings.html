@@ -5,69 +5,108 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Settings - {{ app_name }}</title>
     <link rel="stylesheet" href="/static/style.css?v=2">
-    <!-- admin.css is additive only: gives us .settings-grid / .settings-card and the ticket status badges -->
+    <!-- admin.css is additive only: ticket status badges -->
     <link rel="stylesheet" href="/static/admin/admin.css?v=1">
+    <link rel="stylesheet" href="/static/pro.css?v=5">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <style>
-        .field-hint { font-size: 12px; color: var(--text-light); margin-top: 6px; }
-        .ticket-hint { font-size: 13px; color: var(--text-secondary); margin: -8px 0 18px; line-height: 1.5; }
-        .char-count { font-size: 12px; color: var(--text-light); text-align: right; margin-top: 6px; }
+        /* Identity card */
+        .st-id { display: flex; align-items: center; gap: 18px; padding: 22px 24px; flex-wrap: wrap; }
+        .st-avatar {
+            width: 64px; height: 64px; border-radius: 18px; flex: none; display: grid; place-items: center;
+            background: var(--accent-tint); color: var(--dark-green); font-size: 22px; font-weight: 700; letter-spacing: .02em;
+        }
+        .st-id-main { flex: 1; min-width: 200px; }
+        .st-id-name { font-size: 20px; font-weight: 700; color: var(--text-primary); letter-spacing: -0.01em; }
+        .st-id-sub { font-size: 13.5px; color: var(--text-secondary); margin-top: 3px; overflow-wrap: anywhere; }
+        .st-id-pills { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+        .st-id-meta { display: grid; grid-template-columns: auto auto; gap: 4px 16px; font-size: 12.5px; margin: 0; }
+        .st-id-meta dt { color: var(--text-light); }
+        .st-id-meta dd { margin: 0; color: var(--text-primary); text-align: right; font-variant-numeric: tabular-nums; }
+
+        /* Two-column layout: section nav + content */
+        .st-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 24px; align-items: start; }
+        .st-nav { position: sticky; top: 16px; display: flex; flex-direction: column; gap: 2px; padding: 8px; }
+        .st-nav a {
+            display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; font-size: 14px;
+            color: var(--text-secondary); text-decoration: none; font-weight: 500;
+        }
+        .st-nav a i { width: 16px; text-align: center; color: var(--text-light); }
+        .st-nav a:hover { background: var(--surface-alt); color: var(--text-primary); }
+        .st-nav a.active { background: var(--accent-tint); color: var(--dark-green); }
+        .st-nav a.active i { color: var(--medical-green); }
+        .st-sections { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+        .st-section { scroll-margin-top: 16px; }
+
+        /* Forms */
+        .st-form { display: flex; flex-direction: column; gap: 16px; }
+        .st-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+        .st-form .pro-field { min-width: 0; }
+        .st-form .pro-field input:disabled { background: var(--surface-alt); color: var(--text-secondary); cursor: not-allowed; }
+        .st-help { font-size: 12.5px; color: var(--text-light); line-height: 1.5; }
+        .st-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+            padding-top: 16px; border-top: var(--border-hairline); }
+        .st-actions .btn-primary { display: inline-flex; align-items: center; gap: 8px; }
+        .st-actions .btn-primary:disabled { opacity: .5; cursor: default; }
+        .st-pw { position: relative; }
+        .st-pw input { width: 100%; padding-right: 40px; }
+        .st-pw button { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); border: 0; background: none;
+            color: var(--text-light); cursor: pointer; padding: 6px; }
+        .st-pw button:hover { color: var(--text-primary); }
+        .st-checks { list-style: none; margin: 0; padding: 0; display: flex; gap: 14px; flex-wrap: wrap; font-size: 12.5px; color: var(--text-light); }
+        .st-checks li.ok { color: var(--dark-green); }
+        .st-checks i { margin-right: 4px; font-size: 11px; }
+
+        /* Privacy facts */
+        .st-facts { list-style: none; margin: 0; padding: 0; }
+        .st-facts li { display: flex; gap: 14px; padding: 14px 0; border-top: var(--border-hairline); }
+        .st-facts li:first-child { border-top: 0; padding-top: 0; }
+        .st-facts li:last-child { padding-bottom: 0; }
+        .st-fact-icon { width: 34px; height: 34px; border-radius: 10px; flex: none; display: grid; place-items: center;
+            background: var(--surface-alt); color: var(--text-secondary); font-size: 14px; }
+        .st-fact-title { font-size: 14px; font-weight: 600; color: var(--text-primary); }
+        .st-fact-text { font-size: 13px; color: var(--text-secondary); margin-top: 2px; line-height: 1.5; }
+
+        /* Tickets */
+        .st-support { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+        .char-count { font-size: 12px; color: var(--text-light); text-align: right; margin-top: 4px; }
         .char-count.near-limit { color: #D68F35; }
-
-        .tickets-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; }
-        .tickets-head h3 { margin-bottom: 0; }
-        .tickets-refresh { background: none; border: none; cursor: pointer; color: var(--text-secondary); font-size: 14px; padding: 6px 8px; border-radius: 8px; }
+        .tickets-refresh { background: none; border: none; cursor: pointer; color: var(--text-secondary); font-size: 13px; padding: 6px 8px; border-radius: 8px; }
         .tickets-refresh:hover { background: var(--accent-tint); color: var(--medical-green); }
-
-        .tickets-list { display: flex; flex-direction: column; gap: 12px; max-height: 480px; overflow-y: auto; padding-right: 4px; }
-        .ticket-item { border: var(--border-hairline); border-radius: 12px; padding: 14px 16px; background: var(--surface); }
+        .tickets-list { display: flex; flex-direction: column; max-height: 520px; overflow-y: auto; }
+        .ticket-item { padding: 14px 20px; border-top: var(--border-hairline); }
+        .ticket-item:first-child { border-top: 0; }
         .ticket-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
         .ticket-subject { font-size: 14px; font-weight: 600; color: var(--text-primary); word-break: break-word; }
         .ticket-time { font-size: 12px; color: var(--text-light); margin-top: 3px; }
-        .ticket-message { font-size: 13px; color: var(--text-secondary); margin-top: 10px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
-        .ticket-reply { margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: var(--accent-tint); border-left: 3px solid var(--medical-green); }
+        .ticket-message { font-size: 13px; color: var(--text-secondary); margin-top: 8px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
+        .ticket-reply { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: var(--accent-tint); border-left: 3px solid var(--medical-green); }
         .ticket-reply-label { font-size: 12px; font-weight: 600; color: var(--medical-green); margin-bottom: 4px; }
         .ticket-reply-text { font-size: 13px; color: var(--text-primary); line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
-        .tickets-empty { text-align: center; padding: 36px 12px; color: var(--text-light); font-size: 14px; }
-        .tickets-empty i { display: block; font-size: 28px; margin-bottom: 10px; }
+
+        @media (max-width: 1100px) {
+            .st-layout { grid-template-columns: minmax(0, 1fr); }
+            .st-nav { position: static; flex-direction: row; overflow-x: auto; scrollbar-width: none; }
+            .st-nav::-webkit-scrollbar { display: none; }
+            .st-nav a { white-space: nowrap; }
+            .st-support { grid-template-columns: minmax(0, 1fr); }
+        }
+        @media (max-width: 560px) {
+            .st-row { grid-template-columns: minmax(0, 1fr); }
+            .st-id-meta { grid-template-columns: auto 1fr; width: 100%; }
+            .st-id-meta dd { text-align: left; }
+        }
     </style>
 </head>
 <body>
     <div class="app-container">
-        <!-- Sidebar -->
-        <aside class="sidebar glass-effect">
-            <div class="sidebar-header">
-                <div class="logo-container">
-                    <img class="logo-icon" src="/assets/logo.png?v=2" alt="MedNova logo" width="44" height="44">
-                    <div class="logo-text">
-                        <span class="logo-title">MedNova</span>
-                        <span class="logo-subtitle">Therapy System</span>
-                    </div>
-                </div>
-            </div>
-            <nav class="sidebar-nav">
-                <a href="/dashboard" class="nav-item"><i class="fas fa-th-large"></i><span>Dashboard</span></a>
-                <a href="/patients"  class="nav-item"><i class="fas fa-users"></i><span>Patients</span></a>
-                <a href="/session"   class="nav-item"><i class="fas fa-video"></i><span>Start Session</span></a>
-                <a href="/reports"   class="nav-item"><i class="fas fa-file-alt"></i><span>Reports</span></a>
-                <a href="/analytics" class="nav-item"><i class="fas fa-chart-line"></i><span>Analysis</span></a>
-                <a href="/settings"  class="nav-item active"><i class="fas fa-cog"></i><span>Settings</span></a>
-            </nav>
-            <div class="sidebar-footer">
-                <div class="status-indicator">
-                    <span class="status-dot online"></span>
-                    <span class="status-text">{{ user.full_name }}</span>
-                </div>
-                <div class="version-info">{{ user.role|capitalize }}</div>
-            </div>
-        </aside>
+        {% include "partials/sidebar.html" %}
 
-        <!-- Main Content -->
         <main class="main-content">
             <header class="top-bar glass-effect">
                 <div class="top-bar-left">
-                    <button class="menu-toggle" id="menuToggle"><i class="fas fa-bars"></i></button>
+                    <button class="menu-toggle" id="menuToggle" aria-label="Menu"><i class="fas fa-bars"></i></button>
                     <div class="breadcrumb">
                         <span>Home</span>
                         <i class="fas fa-chevron-right"></i>
@@ -75,137 +114,265 @@
                     </div>
                 </div>
                 <div class="top-bar-right">
-                    <button class="logout-btn" onclick="handleLogout()">
+                    <button class="logout-btn" onclick="handleLogout()" title="Sign out" aria-label="Sign out">
                         <i class="fas fa-sign-out-alt"></i>
                     </button>
                 </div>
             </header>
 
-            <div class="content-area">
-                <div class="header-left" style="margin-bottom:8px;">
-                    <h2>Settings</h2>
-                    <div class="header-subtitle">Manage your profile, or raise a ticket and the admin will get it right away.</div>
-                </div>
-
-                <!-- Profile -->
-                <div class="settings-section">
-                    <div class="settings-section-title">Profile</div>
-                    <div class="settings-grid settings-grid-single">
-                        <div class="settings-card glass-effect">
-                            <h3><i class="fas fa-user-md"></i> Profile Details</h3>
-                            <form id="profileForm" onsubmit="submitProfile(event)">
-                                <div class="settings-form-row" style="margin-bottom:16px;">
-                                    <div class="form-group">
-                                        <label for="p_full_name">Full Name</label>
-                                        <input type="text" id="p_full_name" class="form-input" maxlength="100" required>
-                                    </div>
-                                    <div class="form-group">
-                                        <label for="p_email">Email</label>
-                                        <input type="text" id="p_email" class="form-input" disabled>
-                                    </div>
-                                </div>
-                                <div class="settings-form-row" style="margin-bottom:16px;">
-                                    <div class="form-group">
-                                        <label for="p_phone">Phone</label>
-                                        <input type="text" id="p_phone" class="form-input" maxlength="20" placeholder="Optional">
-                                    </div>
-                                    <div class="form-group">
-                                        <label for="p_role">Role</label>
-                                        <input type="text" id="p_role" class="form-input" disabled>
-                                    </div>
-                                </div>
-                                <div class="form-group" style="margin-bottom:8px;">
-                                    <label for="p_specialization">Specialization</label>
-                                    <input type="text" id="p_specialization" class="form-input" maxlength="100" placeholder="Optional">
-                                </div>
-                                <div class="field-hint" style="margin-bottom:20px;">Email and role can only be changed by an admin.</div>
-                                <button type="submit" class="btn-primary" id="profileSubmitBtn">
-                                    <i class="fas fa-save"></i> Save Profile
-                                </button>
-                            </form>
-
-                            <!-- Read-only account info, folded into the same card -->
-                            <div class="settings-account-strip" id="accountInfo">
-                                <span><i class="fas fa-spinner fa-spin"></i> Loading...</span>
-                            </div>
-                        </div>
+            <div class="content-area pro-page">
+                <div class="pro-head">
+                    <div>
+                        <h2>Settings</h2>
+                        <div class="pro-sub">Your account, password, how patient data is handled, and support.</div>
                     </div>
                 </div>
 
-                <!-- Support -->
-                <div class="settings-section">
-                    <div class="settings-section-title">Support</div>
-                    <div class="settings-grid">
-                        <!-- Raise a ticket -->
-                        <div class="settings-card glass-effect">
-                            <h3><i class="fas fa-life-ring"></i> Raise a Ticket</h3>
-                            <p class="ticket-hint">Describe the issue or request. It goes straight to the admin's ticket queue, and any reply shows up under <b>My Tickets</b>.</p>
-                            <form id="ticketForm" onsubmit="submitTicket(event)">
-                                <div class="form-group" style="margin-bottom:16px;">
-                                    <label for="tk_subject">Subject</label>
-                                    <input type="text" id="tk_subject" class="form-input" maxlength="150" required
-                                           placeholder="e.g. Camera not detected in session">
-                                </div>
-                                <div class="form-group" style="margin-bottom:20px;">
-                                    <label for="tk_message">Description</label>
-                                    <textarea id="tk_message" class="form-input" rows="7" maxlength="5000" required
-                                              placeholder="What happened? What were you doing when it happened?"></textarea>
-                                    <div class="char-count" id="tk_count">0 / 5000</div>
-                                </div>
-                                <button type="submit" class="btn-primary" id="ticketSubmitBtn">
-                                    <i class="fas fa-paper-plane"></i> Submit Ticket
-                                </button>
-                            </form>
+                <!-- Identity -->
+                <section class="pro-panel">
+                    <div class="st-id">
+                        <div class="st-avatar" id="idAvatar">{{ (user.full_name or "?")[:1]|upper if user else "?" }}</div>
+                        <div class="st-id-main">
+                            <div class="st-id-name" id="idName">{{ user.full_name if user else "" }}</div>
+                            <div class="st-id-sub" id="idSub">{{ user.email if user else "" }}</div>
+                            <div class="st-id-pills" id="idPills"></div>
                         </div>
+                        <dl class="st-id-meta" id="idMeta"></dl>
+                    </div>
+                </section>
 
-                        <!-- My tickets -->
-                        <div class="settings-card glass-effect">
-                            <div class="tickets-head">
-                                <h3><i class="fas fa-ticket-alt"></i> My Tickets</h3>
-                                <button class="tickets-refresh" onclick="loadTickets()" title="Refresh"><i class="fas fa-sync-alt"></i></button>
+                <div class="st-layout">
+                    <nav class="pro-panel st-nav" id="stNav" aria-label="Settings sections">
+                        <a href="#profile" class="active"><i class="fas fa-user"></i>Profile</a>
+                        <a href="#security"><i class="fas fa-lock"></i>Password &amp; security</a>
+                        <a href="#privacy"><i class="fas fa-shield-alt"></i>Privacy &amp; data</a>
+                        <a href="#support"><i class="fas fa-life-ring"></i>Help &amp; support</a>
+                    </nav>
+
+                    <div class="st-sections">
+                        <!-- Profile -->
+                        <section class="pro-panel st-section" id="profile">
+                            <div class="pro-panel-head">
+                                <h3>Profile</h3>
+                                <span class="pro-hint">Shown on reports and in the sidebar</span>
                             </div>
-                            <div class="tickets-list" id="ticketsList">
-                                <div class="tickets-empty"><i class="fas fa-spinner fa-spin"></i>Loading...</div>
+                            <div class="pro-panel-body">
+                                <form id="profileForm" class="st-form" onsubmit="submitProfile(event)">
+                                    <div class="st-row">
+                                        <div class="pro-field">
+                                            <label for="p_full_name">Full name</label>
+                                            <input type="text" id="p_full_name" maxlength="100" required autocomplete="name">
+                                        </div>
+                                        <div class="pro-field">
+                                            <label for="p_specialization">Specialization</label>
+                                            <input type="text" id="p_specialization" maxlength="100" placeholder="e.g. Physiotherapist">
+                                        </div>
+                                    </div>
+                                    <div class="st-row">
+                                        <div class="pro-field">
+                                            <label for="p_phone">Phone</label>
+                                            <input type="tel" id="p_phone" maxlength="20" placeholder="Optional" autocomplete="tel">
+                                        </div>
+                                        <div class="pro-field">
+                                            <label for="p_email">Email</label>
+                                            <input type="text" id="p_email" disabled>
+                                        </div>
+                                    </div>
+                                    <div class="st-actions">
+                                        <span class="st-help">Email and role can only be changed by an admin.</span>
+                                        <button type="submit" class="btn-primary" id="profileSubmitBtn" disabled>
+                                            <i class="fas fa-check"></i> Save changes
+                                        </button>
+                                    </div>
+                                </form>
                             </div>
-                        </div>
+                        </section>
+
+                        <!-- Security -->
+                        <section class="pro-panel st-section" id="security">
+                            <div class="pro-panel-head">
+                                <h3>Password &amp; security</h3>
+                                <span class="pro-hint" id="lastLoginHint"></span>
+                            </div>
+                            <div class="pro-panel-body">
+                                <form id="passwordForm" class="st-form" onsubmit="submitPassword(event)" autocomplete="off">
+                                    <div class="pro-field">
+                                        <label for="pw_current">Current password</label>
+                                        <div class="st-pw"><input type="password" id="pw_current" required autocomplete="current-password">
+                                            <button type="button" aria-label="Show password" onclick="togglePw(this)"><i class="fas fa-eye"></i></button></div>
+                                    </div>
+                                    <div class="st-row">
+                                        <div class="pro-field">
+                                            <label for="pw_new">New password</label>
+                                            <div class="st-pw"><input type="password" id="pw_new" required autocomplete="new-password" maxlength="128">
+                                                <button type="button" aria-label="Show password" onclick="togglePw(this)"><i class="fas fa-eye"></i></button></div>
+                                        </div>
+                                        <div class="pro-field">
+                                            <label for="pw_confirm">Confirm new password</label>
+                                            <div class="st-pw"><input type="password" id="pw_confirm" required autocomplete="new-password" maxlength="128">
+                                                <button type="button" aria-label="Show password" onclick="togglePw(this)"><i class="fas fa-eye"></i></button></div>
+                                        </div>
+                                    </div>
+                                    <ul class="st-checks" id="pwChecks">
+                                        <li data-rule="len"><i class="fas fa-circle"></i>At least {{ password_min_length }} characters</li>
+                                        <li data-rule="mix"><i class="fas fa-circle"></i>A letter and a number</li>
+                                        <li data-rule="match"><i class="fas fa-circle"></i>Both new passwords match</li>
+                                    </ul>
+                                    <div class="st-actions">
+                                        <span class="st-help">You stay signed in on this browser after changing it.</span>
+                                        <button type="submit" class="btn-primary" id="passwordSubmitBtn" disabled>
+                                            <i class="fas fa-key"></i> Update password
+                                        </button>
+                                    </div>
+                                </form>
+                            </div>
+                        </section>
+
+                        <!-- Privacy -->
+                        <section class="pro-panel st-section" id="privacy">
+                            <div class="pro-panel-head">
+                                <h3>Privacy &amp; data</h3>
+                                <span class="pro-hint">How {{ app_name }} handles patient movement</span>
+                            </div>
+                            <div class="pro-panel-body">
+                                <ul class="st-facts">
+                                    <li><span class="st-fact-icon"><i class="fas fa-video-slash"></i></span><div>
+                                        <div class="st-fact-title">No video is recorded</div>
+                                        <div class="st-fact-text">Camera frames are used to find body points and are not stored. Only coordinates and joint angles are kept.</div></div></li>
+                                    <li><span class="st-fact-icon"><i class="fas fa-user-check"></i></span><div>
+                                        <div class="st-fact-title">Movement is kept only with consent</div>
+                                        <div class="st-fact-text">A session's movement is saved for review only when the patient's recording consent is on. Change it in the patient's profile; withdrawing it deletes their saved movement.</div></div></li>
+                                    <li><span class="st-fact-icon"><i class="fas fa-user-lock"></i></span><div>
+                                        <div class="st-fact-title">You see only your own patients</div>
+                                        <div class="st-fact-text">Patients, sessions and reports are tied to the clinician who added them.</div></div></li>
+                                    <li><span class="st-fact-icon"><i class="fas fa-ruler-combined"></i></span><div>
+                                        <div class="st-fact-title">Measurements are guidance</div>
+                                        <div class="st-fact-text">Angles come from a standard camera (MediaPipe's 33 body points plus calculated points). Use them alongside your own assessment; clinical validation is separate work.</div></div></li>
+                                </ul>
+                            </div>
+                        </section>
+
+                        <!-- Support -->
+                        <section class="st-section" id="support">
+                            <div class="st-support">
+                                <div class="pro-panel">
+                                    <div class="pro-panel-head"><h3>Raise a ticket</h3><span class="pro-hint">Goes to the admin</span></div>
+                                    <div class="pro-panel-body">
+                                        <form id="ticketForm" class="st-form" onsubmit="submitTicket(event)">
+                                            <div class="pro-field">
+                                                <label for="tk_subject">Subject</label>
+                                                <input type="text" id="tk_subject" maxlength="150" required placeholder="e.g. Camera not detected in session">
+                                            </div>
+                                            <div class="pro-field">
+                                                <label for="tk_message">Description</label>
+                                                <textarea id="tk_message" rows="6" maxlength="5000" required
+                                                          placeholder="What happened, and what were you doing at the time?"></textarea>
+                                                <div class="char-count" id="tk_count">0 / 5000</div>
+                                            </div>
+                                            <div class="st-actions">
+                                                <span class="st-help">Replies appear under My tickets.</span>
+                                                <button type="submit" class="btn-primary" id="ticketSubmitBtn">
+                                                    <i class="fas fa-paper-plane"></i> Send ticket
+                                                </button>
+                                            </div>
+                                        </form>
+                                    </div>
+                                </div>
+                                <div class="pro-panel">
+                                    <div class="pro-panel-head">
+                                        <h3>My tickets</h3>
+                                        <button class="tickets-refresh" onclick="loadTickets()" title="Refresh" aria-label="Refresh tickets"><i class="fas fa-sync-alt"></i></button>
+                                    </div>
+                                    <div class="tickets-list" id="ticketsList">
+                                        <div class="pro-empty">Loading…</div>
+                                    </div>
+                                </div>
+                            </div>
+                        </section>
                     </div>
                 </div>
             </div>
         </main>
     </div>
 
-    <!-- app.js: apiRequest / showToast. admin.js: handleLogout, sidebar toggle, escapeHtml, timeAgo, statusBadge -->
+    <!-- app.js: apiRequest / showToast / formatDate. admin.js: handleLogout, sidebar toggle, escapeHtml, timeAgo, statusBadge -->
     <script src="/static/app.js"></script>
     <script src="/static/admin/admin.js"></script>
     <script>
+    const MIN_PW = {{ password_min_length|int }};
+    let _profile = null;
+
     document.addEventListener('DOMContentLoaded', () => {
         document.getElementById('tk_message').addEventListener('input', updateCount);
+        ['p_full_name', 'p_phone', 'p_specialization'].forEach(id =>
+            document.getElementById(id).addEventListener('input', profileDirty));
+        ['pw_current', 'pw_new', 'pw_confirm'].forEach(id =>
+            document.getElementById(id).addEventListener('input', checkPassword));
+        bindNav();
         loadProfile();
         loadTickets();
     });
 
+    // ---------- Section nav: highlight the section in view ----------
+    function bindNav() {
+        const links = [...document.querySelectorAll('#stNav a')];
+        const setActive = id => links.forEach(a => a.classList.toggle('active', a.getAttribute('href') === '#' + id));
+        links.forEach(a => a.addEventListener('click', e => {
+            e.preventDefault();
+            const id = a.getAttribute('href').slice(1);
+            document.getElementById(id).scrollIntoView({ behavior: 'smooth', block: 'start' });
+            history.replaceState(null, '', '#' + id);
+            setActive(id);
+        }));
+        if ('IntersectionObserver' in window) {
+            const io = new IntersectionObserver(entries => {
+                const vis = entries.filter(e => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+                if (vis.length) setActive(vis[0].target.id);
+            }, { rootMargin: '-10% 0px -60% 0px' });
+            document.querySelectorAll('.st-section').forEach(s => io.observe(s));
+        }
+        if (location.hash && document.getElementById(location.hash.slice(1))) setActive(location.hash.slice(1));
+    }
+
     // ---------- Profile ----------
+    const cap = s => s ? s[0].toUpperCase() + s.slice(1) : '';
+    const initialsOf = n => (n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('');
+
     function fillProfile(p) {
+        _profile = p;
         document.getElementById('p_full_name').value = p.full_name || '';
         document.getElementById('p_email').value = p.email || '';
         document.getElementById('p_phone').value = p.phone || '';
-        document.getElementById('p_role').value = p.role ? (p.role[0].toUpperCase() + p.role.slice(1)) : '';
         document.getElementById('p_specialization').value = p.specialization || '';
-        document.getElementById('accountInfo').innerHTML = `
-            <span><i class="fas fa-hashtag"></i> ${escapeHtml(p.id)}</span>
-            <span><i class="fas fa-calendar-plus"></i> Joined ${p.date_created ? formatDate(p.date_created) : '\u2014'}</span>
-            <span><i class="fas fa-sign-in-alt"></i> Last login ${p.last_login ? formatDateTime(p.last_login) : 'Never'}</span>
-            <span><i class="fas fa-circle-check"></i> ${escapeHtml(p.status ? p.status[0].toUpperCase() + p.status.slice(1) : '')}</span>
-        `;
+        document.getElementById('profileSubmitBtn').disabled = true;
+
+        document.getElementById('idAvatar').textContent = initialsOf(p.full_name);
+        document.getElementById('idName').textContent = p.full_name || '';
+        document.getElementById('idSub').textContent = [p.specialization, p.email].filter(Boolean).join(' · ');
+        const ok = p.status === 'approved';
+        document.getElementById('idPills').innerHTML =
+            `<span class="pro-pill ok"><i class="fas fa-user-md"></i>${escapeHtml(cap(p.role))}</span>` +
+            `<span class="pro-pill ${ok ? 'ok' : 'warn'}"><i class="fas fa-${ok ? 'check-circle' : 'clock'}"></i>${escapeHtml(cap(p.status))}</span>`;
+        document.getElementById('idMeta').innerHTML = `
+            <dt>Member since</dt><dd>${p.date_created ? formatDate(p.date_created) : '–'}</dd>
+            <dt>Last sign-in</dt><dd>${p.last_login ? formatDateTime(p.last_login) : '–'}</dd>
+            <dt>Account ID</dt><dd>${escapeHtml(p.id)}</dd>`;
+        document.getElementById('lastLoginHint').textContent = p.last_login ? `Last sign-in ${timeAgo(p.last_login)}` : '';
+        const sideName = document.querySelector('.sidebar .status-text');
+        if (sideName && p.full_name) sideName.textContent = p.full_name;
+    }
+
+    function profileDirty() {
+        if (!_profile) return;
+        const same = document.getElementById('p_full_name').value.trim() === (_profile.full_name || '') &&
+                     document.getElementById('p_phone').value.trim() === (_profile.phone || '') &&
+                     document.getElementById('p_specialization').value.trim() === (_profile.specialization || '');
+        document.getElementById('profileSubmitBtn').disabled = same;
     }
 
     async function loadProfile() {
-        try {
-            fillProfile(await apiRequest('/api/auth/profile'));
-        } catch (e) {
-            console.error('loadProfile:', e);
-            document.getElementById('accountInfo').innerHTML = '<span>Could not load your details.</span>';
-        }
+        try { fillProfile(await apiRequest('/api/auth/profile')); }
+        catch (e) { console.error('loadProfile:', e); }
     }
 
     async function submitProfile(evt) {
@@ -217,22 +384,65 @@
             specialization: document.getElementById('p_specialization').value,
         };
         if (payload.full_name.trim().length < 2) { showToast('Please enter your full name', 'error'); return; }
-
         btn.disabled = true;
-        btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Saving...';
+        btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Saving…';
         try {
             const res = await apiRequest('/api/auth/profile', { method: 'PUT', body: JSON.stringify(payload) });
-            showToast('Profile updated', 'success');
-            fillProfile(res.profile);                       // show what the server actually saved (trimmed / cleaned)
-            document.querySelector('.status-text').textContent = res.profile.full_name;   // sidebar name
+            showToast('Profile saved', 'success');
+            fillProfile(res.profile);
         } catch (e) {
-            console.error('submitProfile:', e);             // apiRequest already showed the error toast
-        } finally {
+            console.error('submitProfile:', e);   // apiRequest already showed the error toast
             btn.disabled = false;
-            btn.innerHTML = '<i class="fas fa-save"></i> Save Profile';
+        } finally {
+            btn.innerHTML = '<i class="fas fa-check"></i> Save changes';
         }
     }
 
+    // ---------- Password ----------
+    function togglePw(btn) {
+        const input = btn.parentElement.querySelector('input');
+        const show = input.type === 'password';
+        input.type = show ? 'text' : 'password';
+        btn.innerHTML = `<i class="fas fa-eye${show ? '-slash' : ''}"></i>`;
+        btn.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+    }
+
+    function checkPassword() {
+        const cur = document.getElementById('pw_current').value;
+        const nw = document.getElementById('pw_new').value;
+        const cf = document.getElementById('pw_confirm').value;
+        const rules = { len: nw.length >= MIN_PW, mix: /[A-Za-z]/.test(nw) && /\d/.test(nw), match: !!nw && nw === cf };
+        document.querySelectorAll('#pwChecks li').forEach(li => {
+            const ok = rules[li.dataset.rule];
+            li.classList.toggle('ok', ok);
+            li.querySelector('i').className = ok ? 'fas fa-check-circle' : 'fas fa-circle';
+        });
+        document.getElementById('passwordSubmitBtn').disabled = !(cur && rules.len && rules.mix && rules.match);
+    }
+
+    async function submitPassword(evt) {
+        evt.preventDefault();
+        const btn = document.getElementById('passwordSubmitBtn');
+        const body = {
+            current_password: document.getElementById('pw_current').value,
+            new_password: document.getElementById('pw_new').value,
+            confirm_password: document.getElementById('pw_confirm').value,
+        };
+        btn.disabled = true;
+        btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Updating…';
+        try {
+            await apiRequest('/api/auth/change-password', { method: 'POST', body: JSON.stringify(body) });
+            showToast('Password updated', 'success');
+            document.getElementById('passwordForm').reset();
+        } catch (e) {
+            console.error('submitPassword:', e);  // apiRequest already showed the error toast
+        } finally {
+            btn.innerHTML = '<i class="fas fa-key"></i> Update password';
+            checkPassword();
+        }
+    }
+
+    // ---------- Support tickets ----------
     function updateCount() {
         const len = document.getElementById('tk_message').value.length;
         const el = document.getElementById('tk_count');
@@ -244,14 +454,11 @@
         const list = document.getElementById('ticketsList');
         try {
             const tickets = await apiRequest('/api/tickets');
-            if (!tickets.length) {
-                list.innerHTML = '<div class="tickets-empty"><i class="fas fa-inbox"></i>No tickets yet.</div>';
-                return;
-            }
-            list.innerHTML = tickets.map(renderTicket).join('');
+            list.innerHTML = tickets.length ? tickets.map(renderTicket).join('')
+                : '<div class="pro-empty"><i class="fas fa-inbox"></i>No tickets yet.</div>';
         } catch (e) {
             console.error('loadTickets:', e);
-            list.innerHTML = '<div class="tickets-empty"><i class="fas fa-exclamation-circle"></i>Could not load your tickets.</div>';
+            list.innerHTML = '<div class="pro-empty"><i class="fas fa-exclamation-circle"></i>Could not load your tickets.</div>';
         }
     }
 
@@ -261,13 +468,13 @@
                 <div class="ticket-reply-label"><i class="fas fa-reply"></i> Admin response</div>
                 <div class="ticket-reply-text">${escapeHtml(t.admin_response)}</div>
             </div>` : '';
-        const resolved = t.resolved_at ? ` &middot; Resolved ${timeAgo(t.resolved_at)}` : '';
+        const resolved = t.resolved_at ? ` · Resolved ${timeAgo(t.resolved_at)}` : '';
         return `
             <div class="ticket-item">
                 <div class="ticket-top">
                     <div>
                         <div class="ticket-subject">${escapeHtml(t.subject)}</div>
-                        <div class="ticket-time">#${t.id} &middot; Raised ${timeAgo(t.created_at)}${resolved}</div>
+                        <div class="ticket-time">#${t.id} · Raised ${timeAgo(t.created_at)}${resolved}</div>
                     </div>
                     ${statusBadge(t.status)}
                 </div>
@@ -281,12 +488,10 @@
         const btn = document.getElementById('ticketSubmitBtn');
         const subject = document.getElementById('tk_subject').value.trim();
         const message = document.getElementById('tk_message').value;
-
         if (subject.length < 3) { showToast('Please enter a subject (at least 3 characters)', 'error'); return; }
         if (message.trim().length < 5) { showToast('Please describe the issue (at least 5 characters)', 'error'); return; }
-
         btn.disabled = true;
-        btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Submitting...';
+        btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Sending…';
         try {
             await apiRequest('/api/tickets', { method: 'POST', body: JSON.stringify({ subject, message }) });
             showToast('Ticket sent to admin', 'success');
@@ -297,7 +502,7 @@
             console.error('submitTicket:', e);   // apiRequest already showed the error toast
         } finally {
             btn.disabled = false;
-            btn.innerHTML = '<i class="fas fa-paper-plane"></i> Submit Ticket';
+            btn.innerHTML = '<i class="fas fa-paper-plane"></i> Send ticket';
         }
     }
     </script>

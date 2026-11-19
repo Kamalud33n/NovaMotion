@@ -109,7 +109,12 @@ async def camera_ws(websocket: WebSocket):
                 except Exception as e:
                     print(f"WS camera: pose data failed: {e}")
             if overlay:
-                await websocket.send_text(json.dumps({"type": "draw", "l": jpg["l"], "d": jpg["d"]}))
+                draw = {"type": "draw", "l": jpg["l"], "d": jpg["d"]}
+                if jpg.get("p"):                  # all 33 points for the stick figure
+                    draw["p"] = jpg["p"]
+                if jpg.get("h"):                  # hand exercise: hands with their side
+                    draw["h"] = jpg["h"]
+                await websocket.send_text(json.dumps(draw))
             else:
                 await websocket.send_bytes(jpg)
     except WebSocketDisconnect:
@@ -197,6 +202,8 @@ def _reset_session_state(ctx: UserContext):
         ctx.pose_data["rep_live_rom"]  = None
         ctx.pose_data["rep_live"]      = None
         ctx.pose_data["rep_incomplete"] = 0
+        ctx.live_cues.reset()
+        ctx.pose_data["live_cues"]     = []
         ctx.reset_focus()
 
 

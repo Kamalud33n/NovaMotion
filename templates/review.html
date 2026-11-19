@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Session Review - {{ app_name }}</title>
+    <link rel="stylesheet" href="/static/style.css?v=2">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link rel="stylesheet" href="/static/review/review.css?v=4">
+</head>
+<body>
+<div class="app-container">
+
+    {% include "partials/sidebar.html" %}
+
+    <main class="main-content">
+        <header class="top-bar glass-effect">
+            <div class="top-bar-left">
+                <button class="menu-toggle" id="menuToggle"><i class="fas fa-bars"></i></button>
+                <div class="breadcrumb">
+                    <span>Home</span><i class="fas fa-chevron-right"></i>
+                    <a href="/reports" style="color:inherit;text-decoration:none">Reports</a><i class="fas fa-chevron-right"></i>
+                    <span class="active">Session Review</span>
+                </div>
+            </div>
+            <div class="top-bar-right">
+                <button class="btn-secondary" id="pdfBtn" style="display:none"><i class="fas fa-file-pdf"></i> Download PDF</button>
+                <button class="logout-btn" onclick="handleLogout()" title="Sign out" aria-label="Sign out"><i class="fas fa-sign-out-alt"></i></button>
+            </div>
+        </header>
+
+        <div class="content-area">
+            <div class="review-container" id="reviewRoot">
+
+                <div class="review-summary glass-effect">
+                    <div>
+                        <h2 id="reviewTitle">Loading session…</h2>
+                        <div class="sub" id="reviewSub"></div>
+                    </div>
+                    <div class="summary-stats" id="summaryStats"></div>
+                </div>
+
+                <div class="compare-card glass-effect">
+                    <div class="compare-head">
+                        <h3>Me vs Baseline</h3>
+                        <div class="view-toggle" id="overlayToggle" role="group" aria-label="Comparison view" style="display:none">
+                            <button class="dur-btn active" data-mode="side">Side by side</button>
+                            <button class="dur-btn" data-mode="overlay">Overlay</button>
+                        </div>
+                    </div>
+                    <div class="compare-stages">
+                        <div class="review-stage">
+                            <canvas id="meCanvas" aria-label="Patient movement"></canvas>
+                            <div class="stage-chip tl">Me</div>
+                            <div class="stage-chip tr" id="meAngle" style="display:none"></div>
+                            <div class="stage-chip bl" id="meStatus" style="display:none">Not detected</div>
+                            <div class="stage-empty" id="meEmpty" style="display:none"></div>
+                        </div>
+                        <div class="review-stage">
+                            <canvas id="baseCanvas" aria-label="Baseline movement"></canvas>
+                            <div class="stage-chip tl">Baseline</div>
+                            <div class="stage-chip tr" id="baseAngle" style="display:none"></div>
+                            <div class="stage-empty" id="baseEmpty">
+                                <i class="fas fa-user-clock"></i>
+                                <span>No baseline recorded for this exercise yet.</span>
+                                <span>Record one on the Session page (Baseline → Record baseline); it then plays here next to the patient.</span>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="compare-note"><i class="fas fa-arrows-alt"></i>Figures are centred on the hips and scaled to torso length, so body size and camera distance don't change the picture. Only movement data is stored, never video.</div>
+
+                    <div class="transport">
+                        <button class="step-btn" id="prevRepBtn" aria-label="Previous rep" title="Previous rep ( [ )" disabled><i class="fas fa-step-backward"></i></button>
+                        <button class="play-btn" id="playBtn" aria-label="Play" disabled><i class="fas fa-play"></i></button>
+                        <button class="step-btn" id="nextRepBtn" aria-label="Next rep" title="Next rep ( ] )" disabled><i class="fas fa-step-forward"></i></button>
+                        <button class="loop-btn" id="loopBtn" aria-pressed="false" title="Repeat the current rep (L)" disabled><i class="fas fa-redo"></i> Loop rep</button>
+                        <span class="time-readout" id="timeReadout">00:00 / 00:00</span>
+                        <div class="view-toggle speed-group" id="speedGroup" role="group" aria-label="Speed">
+                            <button class="dur-btn" data-speed="0.5">0.5×</button>
+                            <button class="dur-btn active" data-speed="1">1×</button>
+                            <button class="dur-btn" data-speed="2">2×</button>
+                        </div>
+                    </div>
+                    <div class="timeline disabled" id="timeline" aria-label="Session timeline">
+                        <div class="timeline-track"></div>
+                        <div class="timeline-head" id="playhead" style="left:0%"></div>
+                    </div>
+                    <div class="timeline-labels"><span>00:00</span><span id="endLabel">00:00</span></div>
+                    <div class="rep-now" id="repNow" aria-live="polite"></div>
+
+                    <div class="rom-chart" id="romChartBox" style="display:none">
+                        <div class="rom-chart-head">
+                            <span class="rom-chart-title">Angle over time</span>
+                            <span class="rom-chart-key">
+                                <span><i class="key-line me"></i>Me</span>
+                                <span id="keyBase" style="display:none"><i class="key-line base"></i>Baseline</span>
+                                <span id="keyTarget" style="display:none"><i class="key-line target"></i>Target</span>
+                            </span>
+                        </div>
+                        <canvas id="romChart" aria-label="Measured angle over the session; click to jump"></canvas>
+                    </div>
+                    <div class="kbd-hint"><kbd>Space</kbd> play/pause · <kbd>←</kbd><kbd>→</kbd> 1 s · <kbd>[</kbd><kbd>]</kbd> previous/next rep · <kbd>L</kbd> loop rep</div>
+
+                    <div class="timeline-legend">
+                        <span><span class="legend-dot" style="background:#1D8A6D"></span>Rep ≥ 85</span>
+                        <span><span class="legend-dot" style="background:#D68F35"></span>70–84</span>
+                        <span><span class="legend-dot" style="background:#D9503E"></span>&lt; 70</span>
+                        <span><span class="legend-dot" style="background:#D68F35;border:2px solid var(--surface);box-shadow:0 0 0 1px #D68F35"></span>Cue</span>
+                    </div>
+                </div>
+
+                <div class="reps-card glass-effect">
+                    <h3 style="margin-bottom:16px">Reps</h3>
+                    <table class="rep-table">
+                        <thead><tr><th>#</th><th>Score</th><th title="Match with the therapist baseline (0-100)">Match</th><th>ROM</th><th class="hide-sm">Time</th><th>Cue</th></tr></thead>
+                        <tbody id="repRows"></tbody>
+                    </table>
+                    <div class="reps-empty" id="repsEmpty" style="display:none">No reps were recorded in this session.</div>
+                </div>
+
+                <div class="earlier-card glass-effect">
+                    <div class="card-head"><h3>Earlier sessions</h3><span class="card-hint" id="earlierHint"></span></div>
+                    <table class="rep-table">
+                        <thead><tr><th>Date</th><th class="num">Reps</th><th class="num">Accuracy</th><th class="num" title="Match with the therapist baseline (0-100)">Match</th><th></th></tr></thead>
+                        <tbody id="earlierRows"><tr><td colspan="5" class="ex-empty">Loading…</td></tr></tbody>
+                    </table>
+                </div>
+
+                <div class="notes-card glass-effect">
+                    <div class="card-head"><h3>Therapist notes</h3></div>
+                    <label for="noteText" class="sr-only">Notes for this session</label>
+                    <textarea id="noteText" rows="5" maxlength="4000" placeholder="Observations, changes to the plan, what to focus on next time…"></textarea>
+                    <div class="note-foot">
+                        <span id="noteMeta" class="note-meta"></span>
+                        <button class="btn-primary" id="noteSave" type="button" disabled>Save note</button>
+                    </div>
+                </div>
+
+                <div class="limits" id="limits">
+                    <i class="fas fa-info-circle"></i>
+                    Tracking uses MediaPipe's 33 body landmarks plus derived points. The spine is drawn as a curve calculated from the hip and shoulder lines, so back rounding itself is not measured.
+                    Scores are guidance only and are not clinically validated.
+                    <ul id="limitsList"></ul>
+                </div>
+            </div>
+        </div>
+    </main>
+</div>
+
+<script src="/static/app.js"></script>
+<script src="/static/stickfigure.js?v=2"></script>
+<script src="/static/review/align.js?v=1"></script>
+<script src="/static/review/review.js?v=9"></script>
+<script src="/static/review/review_extras.js?v=1"></script>
+</body>
+</html>

@@ -15,6 +15,7 @@ import collections
 import statistics
 import time
 from typing import Any, Dict, List, Optional
+from core.analysis.cues import rep_end_feedback
 
 
 # ---------------------------------------------------------------------------
@@ -47,8 +48,64 @@ def angle_to_rom(angle: Optional[float], exercise_type: str) -> Optional[float]:
     return max(0.0, min(180.0, rom))
 
 
+def exercise_config(exercise_type: Optional[str]) -> Optional[Dict[str, Any]]:
+    """The exercise's JSON config (exercises/*.json, old names included), or None."""
+    try:
+        from exercises.registry import get_registry
+        return get_registry().find(exercise_type or "")
+    except Exception as exc:                       # never break live tracking over a config problem
+        print(f"Metrics: exercise config unavailable: {exc}")
+        return None
+
+
+def _rom_from(raw: Optional[float], rom_cfg: Dict[str, Any]) -> Optional[float]:
+    """Config "rom" block: raw | inverted (180 - angle) | abs_offset (|angle - offset|)."""
+    if raw is None:
+        return None
+    t = rom_cfg.get("transform", "raw")
+    if t == "inverted":
+        rom = 180.0 - raw
+    elif t == "abs_offset":
+        rom = abs(raw - float(rom_cfg.get("offset", 90.0)))
+    else:
+        rom = raw
+    return max(0.0, min(180.0, rom))
+
+
 def compute_primary_angle(angles: Dict[str, float], exercise_type: str, side: str = "both") -> Optional[float]:
-    """Return the primary movement value (ROM in degrees, see angle_to_rom) for
+    """Primary movement value (ROM, degrees) from the exercise config (Stage 9): the primary
+    joints' angles (one side, or both averaged) through the config's "rom" transform.
+    Angle keys: "l_<joint>" = MediaPipe-left = the patient's RIGHT limb (mirrored camera),
+    "r_<joint>" = patient's LEFT, "<joint>" for a centre joint. `side` is already inverted
+    (MediaPipe naming). No config -> the old name-based rules (_legacy_primary_angle)."""
+    cfg = exercise_config(exercise_type)
+    if cfg is None or cfg.get("tracker") != "pose":
+        return _legacy_primary_angle(angles, exercise_type, side)
+    prim = [j for j in cfg.get("joints", []) if j.get("primary")]
+    if not prim:
+        return None                                 # e.g. Balance: scored from sway, no reps
+    s = (side or "both").lower()
+
+    def avg(vals):
+        vals = [v for v in vals if v is not None]
+        return sum(vals) / len(vals) if vals else None
+
+    raws = []
+    for j in prim:
+        jid = j["id"]
+        if "center" in j["points"]:
+            raws.append(angles.get(jid))
+        elif s == "left":
+            raws.append(angles.get(f"l_{jid}"))
+        elif s == "right":
+            raws.append(angles.get(f"r_{jid}"))
+        else:
+            raws.append(avg([angles.get(f"l_{jid}"), angles.get(f"r_{jid}")]))
+    return _rom_from(avg(raws), prim[0]["rom"])
+
+
+def _legacy_primary_angle(angles: Dict[str, float], exercise_type: str, side: str = "both") -> Optional[float]:
+    """Pre-Stage-9 rules, kept for exercise names without a config. Return the primary movement value (ROM in degrees, see angle_to_rom) for
     the active exercise. When `side` is "left" or "right" only that limb is used
     instead of averaging both, so a one-arm/one-leg exercise isn't dragged down
     (or inflated) by the resting side. Returns None when the exercise has no
@@ -98,9 +155,31 @@ def compute_primary_angle(angles: Dict[str, float], exercise_type: str, side: st
 
 
 def tracked_joints(exercise_type: str, side: str = "both") -> Dict[str, str]:
-    """{angles-dict key: report label} for the joints that matter to this exercise.
-    `side` is the value stored by set_exercise_state, i.e. already inverted for the mirrored
-    camera, so MediaPipe's l_* key is the patient's RIGHT limb and r_* the patient's LEFT."""
+    """{angles-dict key: report label} for the joints that matter to this exercise, from the
+    config's primary joints (Stage 9). `side` is the value stored by set_exercise_state, i.e.
+    already inverted for the mirrored camera, so MediaPipe's l_* key is the patient's RIGHT
+    limb and r_* the patient's LEFT."""
+    cfg = exercise_config(exercise_type)
+    if cfg is not None and cfg.get("tracker") == "pose":
+        s = (side or "both").lower()
+        out: Dict[str, str] = {}
+        for j in cfg.get("joints", []):
+            if not j.get("primary"):
+                continue
+            jid = j["id"]
+            if "center" in j["points"]:
+                out[jid] = j.get("label") or jid
+                continue
+            if s in ("left", "both"):
+                out[f"l_{jid}"] = f"Right {jid}"
+            if s in ("right", "both"):
+                out[f"r_{jid}"] = f"Left {jid}"
+        return out
+    return _legacy_tracked_joints(exercise_type, side)
+
+
+def _legacy_tracked_joints(exercise_type: str, side: str = "both") -> Dict[str, str]:
+    """Pre-Stage-9 name-based rules (exercise names without a config, and the hand model)."""
     ex = (exercise_type or "").lower()
     s = (side or "both").lower()
     if "balance" in ex:
@@ -179,6 +258,26 @@ _WIN_START_FRAC   = 0.15
 _WIN_REST_FRAC    = 0.08
 _INCOMPLETE_FRAC  = 0.30     # such an attempt must have reached 30% of target to be reported
 
+# Stage 6: the active exercise config (exercises/*.json) supplies these. The defaults are the
+# values above, used when an exercise has no config (and identical to what the configs mirror).
+_DEFAULT_RD = {"peak_pct": 0.80, "valley_pct": 0.55, "drop_pct": 0.35, "smoothing_window": 3,
+               "hysteresis_deg": 0.0, "min_rep_duration_s": 0.0,
+               "attempt_start_pct": _WIN_START_FRAC, "attempt_rest_pct": _WIN_REST_FRAC,
+               "incomplete_min_pct": _INCOMPLETE_FRAC}
+_DEFAULT_WEIGHTS = {"range": _REP_W_RANGE, "stability": _REP_W_STAB, "smoothness": _REP_W_SMOOTH, "dtw": 0.0}
+
+
+def _config_for(exercise_type: Optional[str]) -> Optional[Dict[str, Any]]:
+    try:
+        from exercises.registry import get_registry
+        cfg = get_registry().find(exercise_type or "")
+    except Exception as exc:                       # never break live tracking over a config problem
+        print(f"Metrics: exercise config unavailable: {exc}")
+        return None
+    if cfg and cfg.get("rep_detection", {}).get("method") == "peak_valley":
+        return cfg
+    return None
+
 
 class MetricsState:
     """All live metric state for ONE user's session."""
@@ -196,6 +295,18 @@ class MetricsState:
         self._rep_stage: Optional[str] = None      # "up" / "down"
         self._rep_peak = 0.0
         self._rom_window: "collections.deque" = collections.deque(maxlen=3)
+        # thresholds / weights / baseline from the exercise config (Stage 6)
+        self._cfg: Optional[Dict[str, Any]] = None
+        self._rd: Dict[str, float] = dict(_DEFAULT_RD)
+        self._weights: Dict[str, float] = dict(_DEFAULT_WEIGHTS)
+        self._win_curve: List[float] = []           # ROM samples of the rep in progress
+        # recent ROM history for the baseline match: a rep's curve runs from the lowest point
+        # since the previous rep to its close (the scoring window can open part-way up)
+        self._rom_hist: "collections.deque" = collections.deque(maxlen=900)   # (sample no., value)
+        self._hist_n = 0
+        self._last_close_n = 0
+        self._last_match: Optional[float] = None
+        self._apply_config(self._current_exercise_type)
 
         # Per-rep scoring (all guarded by _rep_lock)
         self._rest_min: Optional[float] = None     # lowest ROM seen since the last rep ended
@@ -242,7 +353,10 @@ class MetricsState:
                            side: Optional[str] = None):
         if exercise_type:
             with self._exercise_lock:
+                changed = exercise_type != self._current_exercise_type
                 self._current_exercise_type = exercise_type
+            if changed:
+                self._apply_config(exercise_type)
         if target_rom is not None:
             try:
                 rom = float(target_rom)
@@ -266,6 +380,33 @@ class MetricsState:
                     s = "left"
                 with self._exercise_lock:
                     self._current_side = s
+
+    def _apply_config(self, exercise_type: str):
+        """Rep thresholds and score weights from the exercise config (defaults otherwise)."""
+        cfg = _config_for(exercise_type)
+        rd = dict(_DEFAULT_RD)
+        weights = dict(_DEFAULT_WEIGHTS)
+        if cfg:
+            for k in rd:
+                v = cfg["rep_detection"].get(k)
+                if v is not None:
+                    rd[k] = float(v)
+            weights.update({k: float(v) for k, v in cfg.get("scoring", {}).get("weights", {}).items()})
+        with self._rep_lock:
+            self._cfg, self._rd, self._weights = cfg, rd, weights
+            n = max(1, int(rd["smoothing_window"]))
+            if self._rom_window.maxlen != n:
+                self._rom_window = collections.deque(self._rom_window, maxlen=n)
+
+    def _baseline_template(self) -> Optional[Dict[str, Any]]:
+        if not self._cfg or self._weights.get("dtw", 0) <= 0:
+            return None
+        try:
+            from services.baselines import template_for
+            return template_for(self._cfg)
+        except Exception as exc:
+            print(f"Metrics: baseline template unavailable: {exc}")
+            return None
 
     def get_exercise_state(self):
         with self._exercise_lock:
@@ -303,13 +444,15 @@ class MetricsState:
                 "rep_live": self._live_rep_score,
                 "rep_live_rom": round(self._win_peak, 1) if self._win_active else None,
                 "rep_incomplete": self._incomplete_reps,
+                "rep_last_match": self._last_match,
             }
 
     def get_rep_debug(self, target_rom: float) -> str:
         with self._rep_lock:
             med = statistics.median(self._rom_window) if self._rom_window else None
             return (f"median={med} stage={self._rep_stage} peak={round(self._rep_peak, 1)} "
-                    f"count={self._rep_count} high={round(target_rom * 0.80, 1)} low={round(target_rom * 0.55, 1)}")
+                    f"count={self._rep_count} high={round(target_rom * self._rd['peak_pct'], 1)} "
+                    f"low={round(target_rom * self._rd['valley_pct'], 1)}")
 
     # -- Updaters ------------------------------------------------------------
     def update_rep_count(self, primary_angle: Optional[float], target_rom: float) -> int:
@@ -326,19 +469,25 @@ class MetricsState:
             with self._rep_lock:
                 return self._rep_count
 
-        high_thresh = target_rom * 0.80
-        low_thresh  = target_rom * 0.55
-        drop        = target_rom * 0.35
+        rd = self._rd
+        hyst = rd["hysteresis_deg"]
+        high_thresh = target_rom * rd["peak_pct"] + hyst
+        low_thresh  = target_rom * rd["valley_pct"] - hyst
+        drop        = target_rom * rd["drop_pct"]
 
         with self._rep_lock:
             self._rom_window.append(primary_angle)
             value = statistics.median(self._rom_window)
+            self._hist_n += 1
+            self._rom_hist.append((self._hist_n, value))
             if self._rep_stage is None:
                 self._rep_stage = "up" if value >= high_thresh else "down"
                 self._rep_peak = value
                 self._rest_min = value
             elif self._rep_stage == "down":
-                if value >= high_thresh:
+                long_enough = (not self._win_active or rd["min_rep_duration_s"] <= 0
+                               or time.time() - self._win_t0 >= rd["min_rep_duration_s"])
+                if value >= high_thresh and long_enough:
                     self._rep_count += 1
                     self._rep_stage = "up"
                     self._rep_peak = value
@@ -376,24 +525,49 @@ class MetricsState:
                 else:
                     cur[0] = min(cur[0], v); cur[1] = max(cur[1], v)
         self._joint_recent.clear()
+        self._win_curve = [value]
         self._win_peak = value
         self._win_stab_sum = 0.0
         self._win_smooth_sum = 0.0
         self._win_bal_sum = 0.0
         self._win_n = 0
 
-    def _window_score(self, target_rom: float) -> Optional[float]:
+    def _window_score(self, target_rom: float, match: Optional[float] = None) -> Optional[float]:
         if self._win_n <= 0 or target_rom <= 0:
             return None
         range_pct = min(100.0, self._win_peak / target_rom * 100.0)
         stab      = self._win_stab_sum / self._win_n
         smooth    = self._win_smooth_sum / self._win_n
-        score = _REP_W_RANGE * range_pct + _REP_W_STAB * stab + _REP_W_SMOOTH * smooth
+        w = self._weights
+        parts = [(w["range"], range_pct), (w["stability"], stab), (w["smoothness"], smooth)]
+        if match is not None and w.get("dtw", 0) > 0:
+            parts.append((w["dtw"], match))
+        total = sum(wt for wt, _ in parts)          # without a baseline the match weight drops out
+        score = sum(wt * v for wt, v in parts) / total if total > 0 else 0.0
         return round(max(0.0, min(100.0, score)), 1)
+
+    def _match(self):
+        """(match 0-100, mean gap in degrees) of the rep in progress against the baseline."""
+        tpl = self._baseline_template()
+        if tpl is None:
+            return None, None
+        from core.analysis.dtw import match_score
+        return match_score(self._rep_curve(), tpl["curve"], tpl["tol_deg"])
+
+    def _rep_curve(self) -> List[float]:
+        """ROM of the rep that is closing: from the lowest point since the previous rep closed
+        up to now (call with _rep_lock held)."""
+        seg = [v for n, v in self._rom_hist if n > self._last_close_n]
+        if len(seg) < 3:
+            return list(self._win_curve)
+        peak = max(range(len(seg)), key=seg.__getitem__)
+        start = min(range(peak + 1), key=seg.__getitem__)
+        return seg[start:]
 
     def _window_add(self, value: float, target_rom: float):
         if not self._win_active:
             return
+        self._win_curve.append(value)
         if value > self._win_peak:
             self._win_peak = value
         # live stability/smoothness as of the previous frame (plain float reads)
@@ -412,18 +586,19 @@ class MetricsState:
             self._rest_min = value
         if self._win_active:
             self._window_add(value, target_rom)
-            if value <= self._rest_min + _WIN_REST_FRAC * target_rom:
+            if value <= self._rest_min + self._rd["attempt_rest_pct"] * target_rom:
                 # back at rest without reaching the target -> incomplete attempt
-                if self._win_peak >= _INCOMPLETE_FRAC * target_rom:
+                if self._win_peak >= self._rd["incomplete_min_pct"] * target_rom:
                     self._incomplete_reps += 1
                     self._rep_details.append(self._window_details(target_rom, done=False))
+                self._last_close_n = self._hist_n
                 self._win_active = False
                 self._win_counted = False
                 self._live_rep_score = self._rep_scores[-1] if self._rep_scores else None
                 self._rest_min = min(self._rest_min, value)
             return
         self._rest_min = min(self._rest_min, value)
-        if value >= self._rest_min + _WIN_START_FRAC * target_rom:
+        if value >= self._rest_min + self._rd["attempt_start_pct"] * target_rom:
             self._open_window(value)
             self._window_add(value, target_rom)
 
@@ -437,17 +612,13 @@ class MetricsState:
         range_pct = (self._win_peak / target_rom * 100.0) if target_rom > 0 else 0.0
         stab = self._win_stab_sum / n
         smooth = self._win_smooth_sum / n
-        score = self._window_score(target_rom)
-        if not done:
-            fb = f"Wrong rep - reached only {range_pct:.0f}% of target"
-        elif range_pct < 90:
-            fb = "Raise higher"
-        elif stab < 70:
-            fb = "Keep body steady"
-        elif smooth < 70:
-            fb = "Move smoother"
-        else:
-            fb = "Good rep"
+        match, gap = self._match()
+        score = self._window_score(target_rom, match)
+        # Stage 7: the message comes from the exercise config's rep_end cues (same rules and
+        # text as before: "Raise higher" / "Keep body steady" / "Move smoother" / "Good rep").
+        fb = rep_end_feedback(self._cfg, {"rom_pct": range_pct, "stability": stab, "smoothness": smooth,
+                                          "balance": self._win_bal_sum / n},
+                              done=done, range_pct=range_pct)
         joints = {name: round(hi - lo, 1) for name, (lo, hi) in self._win_joint.items()}
         # Hands-only frame (hand grip / finger) has no body landmarks -> no balance signal.
         ex = (self._current_exercise_type or "").lower()
@@ -455,16 +626,19 @@ class MetricsState:
         return {"done": done, "score": score if score is not None else 0.0, "rom": rom,
                 "speed": round(rom / secs, 1), "duration": round(secs, 1), "feedback": fb,
                 "stability": round(stab, 1), "smoothness": round(smooth, 1), "balance": bal,
+                "match": match, "match_gap_deg": gap,
                 "joints": joints}
 
     def _close_rep(self, target_rom: float):
         """The joint came back down after a counted rep: freeze that rep's final score."""
-        if self._win_active and self._win_counted:
-            score = self._window_score(target_rom)
-            if score is not None:
-                self._rep_scores.append(score)
-                self._live_rep_score = score
-                self._rep_details.append(self._window_details(target_rom))
+        if self._win_active and self._win_counted and self._win_n > 0:
+            details = self._window_details(target_rom)       # final score incl. the baseline match
+            score = details["score"]
+            self._rep_scores.append(score)
+            self._live_rep_score = score
+            self._last_match = details.get("match")
+            self._rep_details.append(details)
+        self._last_close_n = self._hist_n
         self._win_active = False
         self._win_counted = False
 
@@ -617,6 +791,11 @@ class MetricsState:
             self._win_joint = {}
             self._live_rep_score = None
             self._incomplete_reps = 0
+            self._win_curve = []
+            self._last_match = None
+            self._rom_hist.clear()
+            self._hist_n = 0
+            self._last_close_n = 0
         with self._stability_lock:
             self._landmark_jitter_buffer.clear()
             self._current_stability_score = 100.0

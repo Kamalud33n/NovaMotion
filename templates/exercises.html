@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Exercises - {{ app_name }}</title>
+    <link rel="stylesheet" href="/static/style.css?v=2">
+    <link rel="stylesheet" href="/static/pro.css?v=5">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        .ex-cat { font-size: 11.5px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--text-light); margin-bottom: 4px; }
+        #catSeg { align-self: flex-start; flex-wrap: wrap; }
+        .ex-group h3 { font-size: 13px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text-light); margin: 0 0 12px; }
+        .ex-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; }
+        .ex-card { display: flex; flex-direction: column; }
+        .ex-top { padding: 18px 20px 14px; display: flex; flex-direction: column; gap: 10px; flex: 1; }
+        .ex-title { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+        .ex-title h4 { margin: 0; font-size: 16px; font-weight: 600; color: var(--text-primary); }
+        .ex-desc { font-size: 13.5px; color: var(--text-secondary); line-height: 1.5; margin: 0; }
+        .ex-facts { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; font-size: 13px; margin: 0; }
+        .ex-facts dt { color: var(--text-light); }
+        .ex-facts dd { margin: 0; color: var(--text-primary); }
+        .ex-limits { margin: 0; padding-left: 18px; font-size: 12.5px; color: var(--text-secondary); line-height: 1.5; }
+        .ex-base { border-top: var(--border-hairline); padding: 12px 20px; display: flex; align-items: center; justify-content: space-between; gap: 10px; background: var(--surface-alt); }
+        .ex-base-text { font-size: 12.5px; color: var(--text-secondary); min-width: 0; }
+        .ex-base-text strong { color: var(--text-primary); font-weight: 600; display: block; }
+        .ex-base-sub { display: block; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .ex-base-actions { display: flex; gap: 6px; flex: none; }
+        .ex-btn {
+            font: inherit; font-size: 12.5px; font-weight: 500; padding: 6px 10px; border-radius: 8px; cursor: pointer;
+            border: var(--border-hairline); background: var(--surface); color: var(--text-primary); text-decoration: none; white-space: nowrap;
+        }
+        .ex-btn:hover { border-color: var(--medical-green); color: var(--medical-green); }
+        details.ex-more summary { cursor: pointer; font-size: 12.5px; color: var(--text-secondary); list-style: none; }
+        details.ex-more summary::-webkit-details-marker { display: none; }
+        details.ex-more summary::before { content: "\f054"; font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 9px; margin-right: 6px; display: inline-block; transition: transform .15s; }
+        details.ex-more[open] summary::before { transform: rotate(90deg); }
+        details.ex-more .ex-limits { margin-top: 8px; }
+        .ex-filter { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+        .ex-filter input { font: inherit; font-size: 14px; padding: 9px 12px 9px 34px; border-radius: 10px; border: var(--border-hairline); background: var(--surface); min-width: 240px; }
+        .ex-search { position: relative; }
+        .ex-search i { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--text-light); font-size: 13px; }
+
+        dialog.ex-dialog { margin: auto; border: 0; border-radius: var(--card-radius); padding: 0; width: min(560px, calc(100vw - 32px)); box-shadow: var(--shadow-hover); color: var(--text-primary); }
+        dialog.ex-dialog::backdrop { background: rgba(20, 20, 18, .35); }
+        .ex-dialog .pro-panel-head button { border: 0; background: none; font-size: 16px; color: var(--text-light); cursor: pointer; }
+        @media (max-width: 560px) { .ex-filter input { min-width: 0; width: 100%; } .ex-search { flex: 1; } }
+    </style>
+</head>
+<body>
+    <div class="app-container">
+        {% include "partials/sidebar.html" %}
+
+        <main class="main-content">
+            <header class="top-bar glass-effect">
+                <div class="top-bar-left">
+                    <button class="menu-toggle" id="menuToggle" aria-label="Menu"><i class="fas fa-bars"></i></button>
+                    <div class="breadcrumb">
+                        <span>Home</span>
+                        <i class="fas fa-chevron-right"></i>
+                        <span class="active">Exercises</span>
+                    </div>
+                </div>
+                <div class="top-bar-right">
+                    <button class="logout-btn" onclick="handleLogout()" title="Sign out" aria-label="Sign out">
+                        <i class="fas fa-sign-out-alt"></i>
+                    </button>
+                </div>
+            </header>
+
+            <div class="content-area pro-page">
+                <div class="pro-head">
+                    <div>
+                        <h2>Exercises</h2>
+                        <div class="pro-sub">How each exercise is measured, and the therapist baseline patients are compared with.</div>
+                    </div>
+                    <div class="ex-filter">
+                        <div class="ex-search"><i class="fas fa-search"></i><input type="search" id="exSearch" placeholder="Search exercises" aria-label="Search exercises"></div>
+                    </div>
+                </div>
+
+                <div class="pro-seg" id="catSeg" role="tablist" aria-label="Body area">
+                    <button type="button" class="active" data-cat="">All</button>
+                    {% for group_label, items in groups %}<button type="button" data-cat="{{ group_label }}">{{ group_label }}</button>{% endfor %}
+                </div>
+
+                <div class="ex-grid">
+                {% for group_label, items in groups %}
+                        {% for it in items %}{% set cfg = it.cfg %}
+                        <article class="pro-panel ex-card" data-cat="{{ group_label }}" data-search="{{ (cfg.name ~ ' ' ~ (cfg.legacy_names|join(' ')) ~ ' ' ~ group_label)|lower }}">
+                            <div class="ex-top">
+                                <div class="ex-title">
+                                    <div><div class="ex-cat">{{ group_label }}</div><h4>{{ cfg.name }}</h4></div>
+                                    {% if cfg.support == "supported" %}<span class="pro-pill ok">Supported</span>
+                                    {% else %}<span class="pro-pill warn">{{ cfg.support|capitalize }}</span>{% endif %}
+                                </div>
+                                <p class="ex-desc">{{ cfg.description }}</p>
+                                <dl class="ex-facts">
+                                    {% if cfg.muscles %}<dt>Muscles</dt><dd>{{ cfg.muscles|join(", ") }}</dd>{% endif %}
+                                    {% if it.measures %}
+                                    <dt>Measures</dt>
+                                    <dd>{% for m in it.measures %}{{ m.label }}{% if not loop.last %}, {% endif %}{% endfor %}{% if it.measures|length == 1 and it.measures[0].points|length == 3 %} <span class="pro-muted">({{ it.measures[0].points|map('replace', 'left_', '')|map('replace', 'right_', '')|map('replace', '_', ' ')|join(' – ') }})</span>{% endif %}</dd>
+                                    {% endif %}
+                                    {% if it.rom.default %}<dt>Target</dt><dd>{{ it.rom.default }}° <span class="pro-muted">(adjustable {{ it.rom.min }}–{{ it.rom.max }}°)</span></dd>{% endif %}
+                                    <dt>Camera</dt><dd>{{ {"front": "Front view", "side": "Side view", "any": "Front or side"}.get(cfg.camera_view, cfg.camera_view) }}, {{ cfg.start_position }}</dd>
+                                    {% if cfg.session and cfg.session.target_reps %}<dt>Default</dt><dd>{{ cfg.session.target_reps }} reps</dd>{% endif %}
+                                    {% if cfg.legacy_names|length > 1 and cfg.category != "game" %}<dt>Also saved as</dt><dd class="pro-muted">{{ cfg.legacy_names[1:]|join(', ') }}</dd>{% endif %}
+                                </dl>
+                                {% if cfg.support_note or it.limits %}
+                                <details class="ex-more">
+                                    <summary>Known limits</summary>
+                                    <ul class="ex-limits">
+                                        {% if cfg.support_note %}<li>{{ cfg.support_note }}</li>{% endif %}
+                                        {% for t in it.limits %}<li>{{ t }}</li>{% endfor %}
+                                    </ul>
+                                </details>
+                                {% endif %}
+                            </div>
+                            <div class="ex-base">
+                                {% if cfg.category == "game" %}
+                                <div class="ex-base-text">Game: started from Start Session → Game</div>
+                                <div class="ex-base-actions"><a class="ex-btn" href="/session">Open</a></div>
+                                {% elif not it.baseline_supported %}
+                                <div class="ex-base-text">Baseline not available for this exercise</div>
+                                {% elif it.baseline is not none %}
+                                <div class="ex-base-text"><strong><i class="fas fa-check-circle" style="color:var(--medical-green)"></i> Baseline recorded</strong>
+                                    <span class="ex-base-sub">{{ (it.baseline.recorded_at or '')[:10] }}{% if it.baseline_by %} · {{ it.baseline_by }}{% endif %}{% if it.baseline.reps %} · {{ it.baseline.reps }} reps{% endif %}</span></div>
+                                <div class="ex-base-actions">
+                                    {% if it.history %}<button class="ex-btn" type="button" onclick="openHistory('{{ cfg.id }}', '{{ cfg.name|e }}')">History ({{ it.history }})</button>{% endif %}
+                                    <a class="ex-btn" href="/session?exercise={{ cfg.name|urlencode }}">Re-record</a>
+                                </div>
+                                {% else %}
+                                <div class="ex-base-text">No baseline yet</div>
+                                <div class="ex-base-actions">
+                                    {% if it.history %}<button class="ex-btn" type="button" onclick="openHistory('{{ cfg.id }}', '{{ cfg.name|e }}')">History ({{ it.history }})</button>{% endif %}
+                                    <a class="ex-btn" href="/session?exercise={{ cfg.name|urlencode }}">Record</a>
+                                </div>
+                                {% endif %}
+                            </div>
+                        </article>
+                        {% endfor %}
+                {% endfor %}
+                </div>
+                <div class="pro-panel" id="noMatch" hidden><div class="pro-empty"><i class="fas fa-search"></i>No exercise matches your search.</div></div>
+            </div>
+        </main>
+    </div>
+
+    <dialog class="ex-dialog" id="histDialog" aria-labelledby="histTitle">
+        <div class="pro-panel-head">
+            <h3 id="histTitle">Earlier baselines</h3>
+            <button type="button" onclick="document.getElementById('histDialog').close()" aria-label="Close"><i class="fas fa-times"></i></button>
+        </div>
+        <ul class="pro-list" id="histList"></ul>
+    </dialog>
+
+    <script src="/static/app.js"></script>
+    <script>
+    const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+    document.addEventListener('DOMContentLoaded', () => {
+        document.getElementById('menuToggle')?.addEventListener('click', () =>
+            document.querySelector('.sidebar').classList.toggle('active'));
+        let cat = '';
+        const apply = () => {
+            const q = document.getElementById('exSearch').value.trim().toLowerCase();
+            let any = false;
+            document.querySelectorAll('.ex-card').forEach(c => {
+                const on = (!cat || c.dataset.cat === cat) && (!q || c.dataset.search.includes(q));
+                c.hidden = !on; if (on) any = true;
+            });
+            document.getElementById('noMatch').hidden = any;
+        };
+        document.getElementById('exSearch').addEventListener('input', apply);
+        document.querySelectorAll('#catSeg button').forEach(b => b.addEventListener('click', () => {
+            document.querySelectorAll('#catSeg button').forEach(x => x.classList.toggle('active', x === b));
+            cat = b.dataset.cat; apply();
+        }));
+    });
+
+    let _histEx = null;
+    async function openHistory(exId, name) {
+        _histEx = exId;
+        document.getElementById('histTitle').textContent = `Earlier baselines · ${name}`;
+        const list = document.getElementById('histList');
+        list.innerHTML = '<li class="pro-empty">Loading…</li>';
+        document.getElementById('histDialog').showModal();
+        try {
+            const r = await fetch(`/api/baselines/${encodeURIComponent(exId)}/history`, { credentials: 'same-origin' });
+            const d = await r.json();
+            if (!d.history.length) { list.innerHTML = '<li class="pro-empty">No earlier baselines.</li>'; return; }
+            list.innerHTML = d.history.map(h => `<li>
+                <div class="pro-list-main">
+                    <div class="pro-list-title">${esc((h.recorded_at || '').slice(0, 10) || h.id)}${h.recorded_by_name ? ' · ' + esc(h.recorded_by_name) : ''}</div>
+                    <div class="pro-list-sub">${h.reps ?? '–'} reps${h.rom_peak_mean != null ? ` · peak ${Math.round(h.rom_peak_mean)}°` : ''}${h.side ? ' · ' + esc(h.side) + ' side' : ''}</div>
+                </div>
+                <button class="ex-btn" type="button" onclick="restore('${esc(h.id)}')">Use this one</button>
+            </li>`).join('');
+        } catch (e) { list.innerHTML = '<li class="pro-empty">Could not load earlier baselines.</li>'; }
+    }
+
+    async function restore(id) {
+        if (!confirm('Use this earlier baseline? The current one is kept in the history.')) return;
+        const r = await fetch(`/api/baselines/${encodeURIComponent(_histEx)}/restore`, {
+            method: 'POST', credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id })
+        });
+        if (r.ok) location.reload();
+        else alert('Could not switch the baseline.');
+    }
+
+    function handleLogout() {
+        if (!confirm('Sign out?')) return;
+        fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' })
+            .catch(() => {})
+            .finally(() => { window.location.href = '/login'; });
+    }
+    </script>
+</body>
+</html>

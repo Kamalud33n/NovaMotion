@@ -1,0 +1,213 @@
+{
+  "schema_version": 1,
+  "id": "hand_grip",
+  "name": "Hand Grip (Finger Flexors)",
+  "legacy_names": [
+    "Hand Grip (Finger Flexors)",
+    "Hand Grip Exercise"
+  ],
+  "description": "Finger flexion (open/close the hand) from MediaPipe Hands; the thumb is shown but not used for reps.",
+  "muscles": [
+    "Flexor digitorum superficialis",
+    "Flexor digitorum profundus",
+    "Intrinsic hand muscles"
+  ],
+  "category": "hand",
+  "support": "experimental",
+  "support_note": "Uses the separate MediaPipe Hands model. Hand and finger therapy is not reliable with this setup; results are indicative only.",
+  "movement_tags": [
+    "hand_finger",
+    "flexion_extension"
+  ],
+  "tracker": "hands",
+  "camera_view": "front",
+  "start_position": "seated",
+  "sides": [
+    "left",
+    "right"
+  ],
+  "joints": [
+    {
+      "id": "index",
+      "label": "Index finger",
+      "primary": true,
+      "points": {
+        "center": [
+          "index_mcp",
+          "index_pip",
+          "index_dip"
+        ]
+      },
+      "plane": "image_3d",
+      "rom": {
+        "transform": "inverted"
+      }
+    },
+    {
+      "id": "middle",
+      "label": "Middle finger",
+      "primary": true,
+      "points": {
+        "center": [
+          "middle_mcp",
+          "middle_pip",
+          "middle_dip"
+        ]
+      },
+      "plane": "image_3d",
+      "rom": {
+        "transform": "inverted"
+      }
+    },
+    {
+      "id": "ring",
+      "label": "Ring finger",
+      "primary": true,
+      "points": {
+        "center": [
+          "ring_mcp",
+          "ring_pip",
+          "ring_dip"
+        ]
+      },
+      "plane": "image_3d",
+      "rom": {
+        "transform": "inverted"
+      }
+    },
+    {
+      "id": "pinky",
+      "label": "Pinky finger",
+      "primary": true,
+      "points": {
+        "center": [
+          "pinky_mcp",
+          "pinky_pip",
+          "pinky_dip"
+        ]
+      },
+      "plane": "image_3d",
+      "rom": {
+        "transform": "inverted"
+      }
+    },
+    {
+      "id": "thumb",
+      "label": "Thumb",
+      "primary": false,
+      "points": {
+        "center": [
+          "thumb_cmc",
+          "thumb_mcp",
+          "thumb_ip"
+        ]
+      },
+      "plane": "image_3d",
+      "rom": {
+        "transform": "inverted"
+      }
+    }
+  ],
+  "rep_detection": {
+    "method": "peak_valley",
+    "signal": "primary_rom",
+    "smoothing_window": 3,
+    "peak_pct": 0.8,
+    "valley_pct": 0.55,
+    "drop_pct": 0.35,
+    "hysteresis_deg": 0,
+    "min_rep_duration_s": 0,
+    "max_rep_duration_s": null,
+    "attempt_start_pct": 0.15,
+    "attempt_rest_pct": 0.08,
+    "incomplete_min_pct": 0.3
+  },
+  "targets": {
+    "rom_deg": {
+      "default": 90,
+      "min": 10,
+      "max": 180
+    },
+    "tolerance_pct": 0.1,
+    "label": "Finger curl"
+  },
+  "scoring": {
+    "weights": {
+      "range": 0.42,
+      "stability": 0.14,
+      "smoothness": 0.14,
+      "dtw": 0.3
+    }
+  },
+  "cues": [
+    {
+      "id": "raise_higher",
+      "group": "rep_feedback",
+      "when": {
+        "metric": "rom_pct",
+        "op": "<",
+        "value": 90,
+        "phase": "rep_end"
+      },
+      "message": "Raise higher",
+      "cooldown_s": 0,
+      "severity": "info"
+    },
+    {
+      "id": "keep_steady",
+      "group": "rep_feedback",
+      "when": {
+        "metric": "stability",
+        "op": "<",
+        "value": 70,
+        "phase": "rep_end"
+      },
+      "message": "Keep body steady",
+      "cooldown_s": 0,
+      "severity": "info"
+    },
+    {
+      "id": "move_smoother",
+      "group": "rep_feedback",
+      "when": {
+        "metric": "smoothness",
+        "op": "<",
+        "value": 70,
+        "phase": "rep_end"
+      },
+      "message": "Move smoother",
+      "cooldown_s": 0,
+      "severity": "info"
+    }
+  ],
+  "required_landmarks": [
+    "wrist",
+    "index_mcp",
+    "index_pip",
+    "index_dip",
+    "middle_mcp",
+    "middle_pip",
+    "middle_dip",
+    "ring_mcp",
+    "ring_pip",
+    "ring_dip",
+    "pinky_mcp",
+    "pinky_pip",
+    "pinky_dip"
+  ],
+  "visibility": {
+    "min_visibility": 0.3,
+    "rule": "majority"
+  },
+  "baseline": {
+    "file": null
+  },
+  "session": {
+    "target_reps": 10,
+    "time_limit_s": 60
+  },
+  "limitations": [
+    "Fingers that hide each other (e.g. a closed fist) are guessed by the model.",
+    "Not clinically validated; use as guidance only."
+  ]
+}

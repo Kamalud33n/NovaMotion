@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "id": "balance",
+  "name": "Standing Balance (Postural Control)",
+  "legacy_names": [
+    "Standing Balance (Postural Control)",
+    "Balance Exercise"
+  ],
+  "description": "Stand still (feet together, or on one leg if prescribed). Scored from body sway; no reps.",
+  "muscles": [
+    "Ankle and hip stabilisers",
+    "Core muscles"
+  ],
+  "category": "balance",
+  "support": "supported",
+  "movement_tags": [
+    "balance"
+  ],
+  "tracker": "pose",
+  "camera_view": "front",
+  "start_position": "standing",
+  "sides": [
+    "both"
+  ],
+  "joints": [],
+  "rep_detection": {
+    "method": "none"
+  },
+  "cues": [],
+  "required_landmarks": [
+    "left_shoulder",
+    "right_shoulder",
+    "left_elbow",
+    "right_elbow",
+    "left_wrist",
+    "right_wrist",
+    "left_hip",
+    "right_hip",
+    "left_knee",
+    "right_knee",
+    "left_ankle",
+    "right_ankle"
+  ],
+  "visibility": {
+    "min_visibility": 0.3,
+    "rule": "majority"
+  },
+  "baseline": {
+    "file": null
+  },
+  "session": {
+    "target_reps": null,
+    "time_limit_s": 60
+  },
+  "limitations": [
+    "Sway is measured in the 2D image (side-to-side only).",
+    "Not clinically validated; use as guidance only."
+  ]
+}

@@ -48,6 +48,8 @@ async def list_patients(request: Request, me: CurrentUser = Depends(require_clin
                 "is_active":         p.is_active,
                 "sessions_count":    n,
                 "avg_accuracy":      round(avg_acc, 1),
+                "last_session":      max((x.start_time for x in p.sessions if x.start_time), default=None)
+                                     and max(x.start_time for x in p.sessions if x.start_time).isoformat(),
                 "photo":             base64.b64encode(p.photo).decode() if p.photo else None,
                 "email":             p.email,
                 "phone":             p.phone,

@@ -41,7 +41,11 @@ def _spec(kind: str) -> Dict[str, tuple]:
         "angle": (np.float32, (), np.nan),
     }
     if kind == KIND_POSE:
-        spec["pose"] = (np.float16, (POSE_POINTS, 4), np.nan)
+        # float32: float16 only resolved ~0.4 px and caused angle noise on foreshortened limbs
+        spec["pose"] = (np.float32, (POSE_POINTS, 4), np.nan)
+        # MediaPipe world landmarks: metres, hip-centred 3D (x, y, z, visibility); unaffected by
+        # camera distance, useful for bone lengths and model training
+        spec["world"] = (np.float32, (POSE_POINTS, 4), np.nan)
     else:
         spec["hands"] = (np.float16, (len(HAND_SLOTS), HAND_POINTS, 3), np.nan)
     return spec
@@ -178,6 +182,7 @@ class KeypointRecorder:
             return self._meta["recording_id"]
 
     def add_frame(self, ts: float, *, pose: Optional[Sequence] = None,
+                  world: Optional[Sequence] = None,
                   hands: Optional[Dict[str, Optional[Sequence]]] = None,
                   focus: Optional[str] = None, detected: bool = False,
                   angle: Optional[float] = None, reps: Optional[int] = None,
@@ -188,6 +193,7 @@ class KeypointRecorder:
             return False
         try:
             pose_arr = _pose_array(pose) if pose is not None else None
+            world_arr = _pose_array(world) if world is not None else None
             hand_arrs = {
                 slot: _hand_array(hands[name])
                 for slot, name in enumerate(HAND_SLOTS)
@@ -215,6 +221,8 @@ class KeypointRecorder:
                     arrays["angle"][row] = angle
                 if pose_arr is not None and "pose" in arrays:
                     arrays["pose"][row, : len(pose_arr)] = pose_arr
+                if world_arr is not None and "world" in arrays:
+                    arrays["world"][row, : len(world_arr)] = world_arr
                 if "hands" in arrays:
                     for slot, arr in hand_arrs.items():
                         arrays["hands"][row, slot, : len(arr)] = arr

@@ -1,0 +1,146 @@
+{
+  "schema_version": 1,
+  "id": "ankle_rehab",
+  "name": "Heel Raise (Calf Muscles)",
+  "legacy_names": [
+    "Heel Raise (Calf Muscles)",
+    "Ankle Rehab"
+  ],
+  "description": "Rise up onto the toes and lower slowly. Measured as the knee-ankle-foot angle, away from a flat foot.",
+  "muscles": [
+    "Gastrocnemius",
+    "Soleus"
+  ],
+  "category": "lower_body",
+  "support": "experimental",
+  "movement_tags": [
+    "flexion_extension"
+  ],
+  "tracker": "pose",
+  "camera_view": "side",
+  "start_position": "standing",
+  "sides": [
+    "left",
+    "right",
+    "both"
+  ],
+  "joints": [
+    {
+      "id": "ankle",
+      "label": "Ankle",
+      "primary": true,
+      "points": {
+        "left": [
+          "left_knee",
+          "left_ankle",
+          "left_foot_index"
+        ],
+        "right": [
+          "right_knee",
+          "right_ankle",
+          "right_foot_index"
+        ]
+      },
+      "plane": "image_2d",
+      "rom": {
+        "transform": "abs_offset",
+        "offset": 90
+      }
+    }
+  ],
+  "rep_detection": {
+    "method": "peak_valley",
+    "signal": "primary_rom",
+    "smoothing_window": 3,
+    "peak_pct": 0.8,
+    "valley_pct": 0.55,
+    "drop_pct": 0.35,
+    "hysteresis_deg": 0,
+    "min_rep_duration_s": 0,
+    "max_rep_duration_s": null,
+    "attempt_start_pct": 0.15,
+    "attempt_rest_pct": 0.08,
+    "incomplete_min_pct": 0.3
+  },
+  "targets": {
+    "rom_deg": {
+      "default": 25,
+      "min": 10,
+      "max": 60
+    },
+    "tolerance_pct": 0.1,
+    "label": "Ankle lift"
+  },
+  "scoring": {
+    "weights": {
+      "range": 0.42,
+      "stability": 0.14,
+      "smoothness": 0.14,
+      "dtw": 0.3
+    }
+  },
+  "cues": [
+    {
+      "id": "raise_higher",
+      "group": "rep_feedback",
+      "when": {
+        "metric": "rom_pct",
+        "op": "<",
+        "value": 90,
+        "phase": "rep_end"
+      },
+      "message": "Rise higher onto your toes",
+      "cooldown_s": 0,
+      "severity": "info"
+    },
+    {
+      "id": "keep_steady",
+      "group": "rep_feedback",
+      "when": {
+        "metric": "stability",
+        "op": "<",
+        "value": 70,
+        "phase": "rep_end"
+      },
+      "message": "Keep body steady",
+      "cooldown_s": 0,
+      "severity": "info"
+    },
+    {
+      "id": "move_smoother",
+      "group": "rep_feedback",
+      "when": {
+        "metric": "smoothness",
+        "op": "<",
+        "value": 70,
+        "phase": "rep_end"
+      },
+      "message": "Move smoother",
+      "cooldown_s": 0,
+      "severity": "info"
+    }
+  ],
+  "required_landmarks": [
+    "left_knee",
+    "right_knee",
+    "left_ankle",
+    "right_ankle"
+  ],
+  "visibility": {
+    "min_visibility": 0.3,
+    "rule": "majority"
+  },
+  "baseline": {
+    "file": null
+  },
+  "session": {
+    "target_reps": 10,
+    "time_limit_s": 60
+  },
+  "limitations": [
+    "Angles are measured in the 2D camera image, so movement toward or away from the camera reads smaller than it is.",
+    "Film from the side with the whole foot in view. Hold a chair for balance if needed.",
+    "Not clinically validated; use as guidance only."
+  ],
+  "support_note": "MediaPipe's foot points are less reliable than the other joints; check the movement by eye."
+}

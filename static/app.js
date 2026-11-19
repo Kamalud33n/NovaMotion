@@ -24,6 +24,16 @@ document.addEventListener('DOMContentLoaded', function() {
     initializeApp();
 });
 
+// The viewer's own time zone (e.g. Asia/Kolkata), so the server can write PDF reports and
+// "today" in local time. Session times themselves come back as UTC and the browser shows them
+// in this zone automatically.
+(function rememberTimeZone() {
+    try {
+        const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+        if (tz) document.cookie = `nm_tz=${encodeURIComponent(tz)}; path=/; max-age=31536000; SameSite=Lax`;
+    } catch (e) { /* older browser: the server falls back to its own zone */ }
+})();
+
 function initializeApp() {
     // Remove loading overlay
     setTimeout(() => {

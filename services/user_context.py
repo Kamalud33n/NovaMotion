@@ -24,10 +24,13 @@ import time
 from typing import Any, Dict, Optional
 
 import config
+from core.filters.stabilizer import PoseStabilizer
+from services.baselines import BaselineCapture
 from services.metrics import MetricsState
 from services.game_state import GameState
 from services.focus_lock import FocusLock
 from services.keypoints import GameEventTap, KeypointRecorder
+from services.live_cues import LiveCues
 
 # A context nobody has touched for this long (and with no camera socket open)
 # is dropped to free its MediaPipe models. 30 min keeps the state alive long
@@ -57,6 +60,13 @@ class UserContext:
         self.focus_key = None
         self.recorder = KeypointRecorder()
         self.game_tap = GameEventTap()
+        # Stage 3 display stabiliser (visibility hysteresis, bone-length check, hold last good
+        # position). Live view only: the browser already smooths, and reps keep the raw points.
+        self.stabilizer = PoseStabilizer(smooth=False)
+        # Stage 5: therapist baseline capture (only while "Record baseline" is on)
+        self.baseline = BaselineCapture()
+        # Stage 7: live cues from the exercise config (fired cues are numbered for the page)
+        self.live_cues = LiveCues()
 
         # process_frame() for this user runs one frame at a time (MediaPipe
         # trackers + metrics are stateful); other users run in parallel.
@@ -98,6 +108,7 @@ class UserContext:
         self.focus.relock()
         self.focus_key = None
         self.pose_data["focus"] = self.focus.state
+        self.stabilizer.reset()           # new person / new session: relearn bone lengths
 
     # -- MediaPipe trackers (created on first use, one set per user) ----------
     @property

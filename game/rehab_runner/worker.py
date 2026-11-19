@@ -59,7 +59,8 @@ STEP_SETTLE_S = 0.6     # after a foot lands, keep reading the body X for this l
 
 # --- LEFT / RIGHT : position is read only while stepping --------------------
 LATERAL_DEAD = 0.05     # body-centre shifts smaller than this are ignored (tracking noise)
-LATERAL_RANGE = 0.45    # shift (torso lengths) that puts the player on the outer lane edge
+LATERAL_RANGE = 0.65    # default side-step (torso lengths) from the middle lane centre to a side lane centre
+STEP_SIZES = {"small": 0.45, "medium": 0.65, "large": 0.85}   # therapist setting; lanes are drawn this wide
 LANE_SWITCH = 0.60      # lane changes when the player is this far (in lane widths) from its lane centre
 LANE_FRAMES = 2         # ... and stays there this many frames
 
@@ -108,7 +109,7 @@ def calculate_speed(prev_pt, curr_pt, dt, body_scale):
     return dist / body_scale / dt
 
 
-def lateral_to_norm(lateral):
+def lateral_to_norm(lateral, rng=LATERAL_RANGE):
     """Map the body-centre shift (torso lengths, - = patient's left) to the
     player's horizontal position in lane units: -1 = left lane centre,
     0 = middle lane centre, +1 = right lane centre. Continuous, with a small
@@ -116,7 +117,7 @@ def lateral_to_norm(lateral):
     a = abs(lateral)
     if a <= LATERAL_DEAD:
         return 0.0
-    n = min(1.0, (a - LATERAL_DEAD) / (LATERAL_RANGE - LATERAL_DEAD))
+    n = min(1.0, (a - LATERAL_DEAD) / (rng - LATERAL_DEAD))
     return math.copysign(n, lateral)
 
 
@@ -125,6 +126,36 @@ def calculate_response_time(obstacle_event_time, movement_time):
     if obstacle_event_time is None or movement_time is None:
         return None
     return max(0.0, movement_time - obstacle_event_time)
+
+
+# Session-page options (static/games/options.js builds the buttons from this). The
+# obstacles themselves are drawn by the page (static/games/runner.js), so these only
+# change what the page spawns; the step/crouch/side-step detection here is unchanged.
+RUNNER_CHOICES = dict(
+    obstacles=[("both", "Side-step + crouch"), ("side", "Side-step only"),
+               ("crouch", "Crouch only"), ("none", "None - stepping only")],
+    spacing=[("normal", "Normal"), ("wide", "Wide (more time)")],
+    knee_lift=[("off", "Off"), ("low", "Low"), ("medium", "Medium"), ("high", "High")],
+    step_size=[("small", "Small (children / limited balance)"), ("medium", "Medium"), ("large", "Large")],
+)
+RUNNER_DEFAULTS = dict(obstacles="both", spacing="normal", knee_lift="medium", step_size="medium")
+
+
+def runner_config_schema() -> list:
+    return [
+        dict(key="obstacles", label="Obstacles", type="choice", group="main",
+             default=RUNNER_DEFAULTS["obstacles"],
+             options=[dict(value=v, label=l) for v, l in RUNNER_CHOICES["obstacles"]]),
+        dict(key="spacing", label="Obstacle spacing", type="choice", group="main",
+             default=RUNNER_DEFAULTS["spacing"],
+             options=[dict(value=v, label=l) for v, l in RUNNER_CHOICES["spacing"]]),
+        dict(key="knee_lift", label="Knee-lift line", type="choice", group="main",
+             default=RUNNER_DEFAULTS["knee_lift"],
+             options=[dict(value=v, label=l) for v, l in RUNNER_CHOICES["knee_lift"]]),
+        dict(key="step_size", label="Side-step size", type="choice", group="main",
+             default=RUNNER_DEFAULTS["step_size"],
+             options=[dict(value=v, label=l) for v, l in RUNNER_CHOICES["step_size"]]),
+    ]
 
 
 class RehabRunnerEngine:
@@ -136,8 +167,24 @@ class RehabRunnerEngine:
     per frame it already has landmarks for. No camera, no HTTP, no DB here.
     """
 
+    @staticmethod
+    def config_schema() -> list:
+        return runner_config_schema()
+
+    def configure(self, cfg: dict):
+        """Keep the chosen options (validated) so they are part of the session record."""
+        out = {}
+        for key, choices in RUNNER_CHOICES.items():
+            v = (cfg or {}).get(key)
+            out[key] = v if v in {c for c, _ in choices} else RUNNER_DEFAULTS[key]
+        with self.lock:
+            self.options = out
+            self.lat_range = STEP_SIZES[out["step_size"]]
+
     def __init__(self):
         self.lock = threading.Lock()
+        self.options = dict(RUNNER_DEFAULTS)
+        self.lat_range = LATERAL_RANGE
 
         self.events = deque(maxlen=600)
         self.event_seq = 0
@@ -151,6 +198,7 @@ class RehabRunnerEngine:
             "message": "Waiting for camera...",
             "level": "warn",            # ok | warn | error
             "calibrated": False,
+            "track": None,              # lanes as the page should draw them (see _track), set after calibration
             "calibrating": False,
             "calib_progress": 0.0,
             # live movement values
@@ -229,7 +277,7 @@ class RehabRunnerEngine:
         self.events.clear()
         self.event_seq = 0
         with self.lock:
-            self.status.update(calibrated=False, calibrating=False,
+            self.status.update(track=None, calibrated=False, calibrating=False,
                                 message="Waiting for camera...", level="warn")
 
     # -- public API used by the session-page routes -----------------------
@@ -237,12 +285,12 @@ class RehabRunnerEngine:
         """Start measuring the neutral standing position now."""
         self._reset_motion()
         with self.lock:
-            self.status.update(calibrated=False, calibrating=True, calib_progress=0.0)
+            self.status.update(track=None, calibrated=False, calibrating=True, calib_progress=0.0)
 
     def reset_calibration(self):
         """Back to 'not calibrated' (used when the calibration screen opens)."""
         with self.lock:
-            self.status.update(calibrated=False, calibrating=False, calib_progress=0.0)
+            self.status.update(track=None, calibrated=False, calibrating=False, calib_progress=0.0)
 
     def set_flip(self, flip: bool):
         """Flip the tracked-side mapping (fixes 'player moves the wrong
@@ -254,7 +302,7 @@ class RehabRunnerEngine:
             had = self.status["calibrating"] or self.status["calibrated"]
         self._reset_motion()
         with self.lock:
-            self.status.update(calibrated=False, calibrating=had, calib_progress=0.0)
+            self.status.update(track=None, calibrated=False, calibrating=had, calib_progress=0.0)
 
     def get_status(self) -> dict:
         with self.lock:
@@ -426,6 +474,16 @@ class RehabRunnerEngine:
         return {"parts": parts, "ok": ok, "guidance": guidance, "body_h": body_h}
 
     # -- pose processing -----------------------------------------------------
+    def _track(self, b) -> dict:
+        """The three lanes in the camera picture's own coordinates (0..1 of the frame width,
+        same mirrored view the page shows): centre lane at the calibrated body centre (it
+        follows slow drift), neighbouring lane centres LATERAL_RANGE torso lengths to each
+        side (the side-step size setting), i.e. exactly where lateral_to_norm puts lane -1 / 0 / +1."""
+        cx = b["cx"] / self.aspect
+        if self.flip:
+            cx = 1.0 - cx
+        return {"cx": round(cx, 4), "lane_w": round(self.lat_range * b["torso"] / self.aspect, 4)}
+
     def _points(self, lm):
         """Raw landmark positions for one frame in selfie view (patient's
         left = screen left when flip is on), aspect-corrected so x/y units
@@ -544,7 +602,7 @@ class RehabRunnerEngine:
                     self.fs, self.foot, self.step_block_until = {}, {}, 0.0
                     self.x_hold, self.step_total = 0.0, 0
                     self.step_total_left, self.step_total_right = 0, 0
-                    upd.update(calibrating=False, calibrated=True, calib_progress=1.0,
+                    upd.update(calibrating=False, calibrated=True, calib_progress=1.0, track=self._track(base),
                                x_norm=0.0, lane=1, crouching=False, steps=0,
                                left_steps=0, right_steps=0, step_foot="")
             with self.lock:
@@ -635,7 +693,7 @@ class RehabRunnerEngine:
 
         # ---- LEFT / RIGHT: the body X is read ONLY while stepping, then held ----
         if stepping:
-            self.x_hold = lateral_to_norm(lateral)
+            self.x_hold = lateral_to_norm(lateral, self.lat_range)
         norm = self.x_hold
         cand = self.lane
         if abs(norm - (self.lane - 1)) > LANE_SWITCH:
@@ -691,7 +749,7 @@ class RehabRunnerEngine:
             else:
                 self._crouch_ev = None
 
-        upd.update(lateral=lateral, x_norm=norm, lane=self.lane, rise=rise, bend=bend,
+        upd.update(lateral=lateral, x_norm=norm, lane=self.lane, rise=rise, bend=bend, track=self._track(b),
                    crouching=self.crouching, steps=self.step_total,
                    left_steps=self.step_total_left, right_steps=self.step_total_right,
                    step_foot=self.step_foot or "")

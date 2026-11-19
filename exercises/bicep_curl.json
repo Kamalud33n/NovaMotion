@@ -1,0 +1,184 @@
+{
+  "schema_version": 1,
+  "id": "bicep_curl",
+  "name": "Elbow Flexion (Biceps)",
+  "legacy_names": [
+    "Elbow Flexion (Biceps)",
+    "Bicep Curl",
+    "Elbow Rehab",
+    "Hand Rehab"
+  ],
+  "description": "Bend the elbow with the upper arm kept by the side (biceps curl). Measured as the shoulder-elbow-wrist angle.",
+  "muscles": [
+    "Biceps brachii",
+    "Brachialis",
+    "Brachioradialis"
+  ],
+  "category": "elbow",
+  "support": "supported",
+  "movement_tags": [
+    "flexion_extension"
+  ],
+  "tracker": "pose",
+  "camera_view": "side",
+  "start_position": "standing",
+  "sides": [
+    "left",
+    "right",
+    "both"
+  ],
+  "joints": [
+    {
+      "id": "elbow",
+      "label": "Elbow",
+      "primary": true,
+      "points": {
+        "left": [
+          "left_shoulder",
+          "left_elbow",
+          "left_wrist"
+        ],
+        "right": [
+          "right_shoulder",
+          "right_elbow",
+          "right_wrist"
+        ]
+      },
+      "plane": "image_2d",
+      "rom": {
+        "transform": "inverted"
+      }
+    },
+    {
+      "id": "shoulder",
+      "label": "Shoulder",
+      "primary": false,
+      "points": {
+        "left": [
+          "left_hip",
+          "left_shoulder",
+          "left_elbow"
+        ],
+        "right": [
+          "right_hip",
+          "right_shoulder",
+          "right_elbow"
+        ]
+      },
+      "plane": "image_2d",
+      "rom": {
+        "transform": "raw"
+      }
+    }
+  ],
+  "rep_detection": {
+    "method": "peak_valley",
+    "signal": "primary_rom",
+    "smoothing_window": 3,
+    "peak_pct": 0.8,
+    "valley_pct": 0.55,
+    "drop_pct": 0.35,
+    "hysteresis_deg": 0,
+    "min_rep_duration_s": 0,
+    "max_rep_duration_s": null,
+    "attempt_start_pct": 0.15,
+    "attempt_rest_pct": 0.08,
+    "incomplete_min_pct": 0.3
+  },
+  "targets": {
+    "rom_deg": {
+      "default": 110,
+      "min": 30,
+      "max": 150
+    },
+    "tolerance_pct": 0.1,
+    "label": "Elbow bend"
+  },
+  "scoring": {
+    "weights": {
+      "range": 0.42,
+      "stability": 0.14,
+      "smoothness": 0.14,
+      "dtw": 0.3
+    }
+  },
+  "cues": [
+    {
+      "id": "reach_target",
+      "group": "rep_feedback",
+      "message": "Bend your elbow further",
+      "cooldown_s": 0,
+      "severity": "info",
+      "when": {
+        "metric": "rom_pct",
+        "op": "<",
+        "value": 90,
+        "phase": "rep_end"
+      }
+    },
+    {
+      "id": "keep_steady",
+      "group": "rep_feedback",
+      "message": "Keep body steady",
+      "cooldown_s": 0,
+      "severity": "info",
+      "when": {
+        "metric": "stability",
+        "op": "<",
+        "value": 70,
+        "phase": "rep_end"
+      }
+    },
+    {
+      "id": "move_smoother",
+      "group": "rep_feedback",
+      "message": "Move smoother",
+      "cooldown_s": 0,
+      "severity": "info",
+      "when": {
+        "metric": "smoothness",
+        "op": "<",
+        "value": 70,
+        "phase": "rep_end"
+      }
+    },
+    {
+      "id": "elbow_by_side",
+      "group": "posture",
+      "message": "Keep your elbow by your side",
+      "cooldown_s": 8,
+      "severity": "warn",
+      "when": {
+        "metric": "angle:shoulder",
+        "op": ">",
+        "value": 35,
+        "phase": "any",
+        "for_s": 1.0
+      }
+    }
+  ],
+  "required_landmarks": [
+    "left_shoulder",
+    "right_shoulder",
+    "left_elbow",
+    "right_elbow",
+    "left_wrist",
+    "right_wrist"
+  ],
+  "visibility": {
+    "min_visibility": 0.3,
+    "rule": "majority"
+  },
+  "baseline": {
+    "file": null
+  },
+  "session": {
+    "target_reps": 12,
+    "time_limit_s": 60
+  },
+  "limitations": [
+    "Angles are measured in the 2D camera image, so movement toward or away from the camera reads smaller than it is.",
+    "Film from the side: from the front the forearm moves toward the camera and the bend reads smaller.",
+    "Not clinically validated; use as guidance only."
+  ]
+}

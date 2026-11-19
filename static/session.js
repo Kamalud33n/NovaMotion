@@ -22,7 +22,10 @@ let liveRepRom       = null;   // highest angle of the rep that is in progress r
 let repScores        = [];     // final score of every completed rep (scored per rep on the server)
 let liveRepScore     = null;   // score of the rep in progress; stays at its final value once that rep ends
 let repIncomplete    = 0;      // attempts that fell back to rest without reaching the target
-let goalReachedAt    = 0;      // performance.now() when the target rep count was reached (the last rep gets a moment to finish)
+let goalReachedAt    = 0;
+let goalReachedAtSec = null;   // seconds into the session when the rep target was met
+let sessionEndedBy   = 'manual';   // 'time' (the set time ran out) | 'manual' (Stop pressed)
+let sessionPlan      = null;   // what was planned vs what was done (saved + shown at the end)      // performance.now() when the rep target was reached (shown once; the session runs on until time is up)
 let repsSyncReady    = false;   // true once /api/session/reset has landed, so stale reps from the previous session can't auto-stop this one
 let resetDoneAt      = 0;       // Date.now() when /api/session/reset last completed; polls SENT before this carry old-session data
 let lastPollApplied  = 0;       // send-time of the newest /api/pose_data response applied (drops out-of-order responses)
@@ -42,6 +45,7 @@ let gameListCache      = [];
 let selectedGameId     = null;
 let gameDurationTotal  = 0;            // seconds, 0 = no limit
 let gamePollInterval   = null;
+let gameTargetToastShown = false;
 let gameFinishHandled  = false;
 
 // MJPEG + polling state
@@ -153,6 +157,15 @@ let camSentAt = [];                          // capture time of every frame stil
 let camStats = { n: 0, sum: 0, max: 0, t0: 0 };   // round-trip time log (console, every 5 s)
 let skX = null, skDX = null, skShown = null;       // filtered skeleton, its velocity, what is on screen
 let skN = { l: 0, d: 0 }, skSentAt = 0, skArrive = 0, skLastRender = 0;
+// Exercise mode sends all 33 landmarks ("p"): skX then holds 33 x (x, y) and skVis the
+// visibilities, and the frame is drawn as a stick figure (static/stickfigure.js).
+let skKind = 'lines', skVis = null, skStates = null, skHandSides = null;   // skStates: Stage 3 state per point (1 visible, 2 held, 0 hidden)
+let cameraView = 'video';                    // 'video' (camera + skeleton) | 'avatar' (skeleton only)
+try { cameraView = localStorage.getItem('nm.cameraView') === 'avatar' ? 'avatar' : 'video'; } catch (e) {}
+let partWarnText = '', partWarnCheckedAt = 0;
+let exerciseConfigs = [];                    // /api/exercises (exercises/*.json)
+let sessionCues = [], cuesSeen = 0;
+let lastLiveCue = 0, liveCueTimer = null;   // Stage 7 live cues (numbered by the server)          // timed cues for this session, saved in session_data.cues
 
 function cameraErrorMessage(e) {
     if (!window.isSecureContext) return 'Camera needs HTTPS. Open this site with https:// (or localhost).';
@@ -207,7 +220,7 @@ function camSendFrame() {
     // decode is what limits the frame rate.
     const gameMode = sessionMode === 'game';
     const exName   = (document.getElementById('exerciseType')?.value || '').toLowerCase();
-    const handEx   = exName.includes('grip') || exName.includes('finger');
+    const handEx   = isFingerExercise();
     const maxW     = gameMode ? CAM_GAME_MAX_W : handEx ? CAM_MAX_W : CAM_EX_MAX_W;
     const quality  = gameMode ? CAM_GAME_JPEG_QUALITY : handEx ? CAM_JPEG_QUALITY : CAM_EX_JPEG_QUALITY;
     // Keep the camera's real aspect ratio (a stretched frame would distort joint angles).
@@ -293,14 +306,38 @@ function skAlpha(cutoff, dt) {
 
 // A new skeleton arrived from the server for the frame captured at `capturedAt`.
 function camSkelUpdate(msg, capturedAt) {
-    const nl = msg.l.length, nd = msg.d.length, n = nl * 4 + nd * 2;
-    const raw = new Float64Array(n);
-    let i = 0;
-    for (const l of msg.l) { raw[i++] = l[0]; raw[i++] = l[1]; raw[i++] = l[2]; raw[i++] = l[3]; }
-    for (const d of msg.d) { raw[i++] = d[0]; raw[i++] = d[1]; }
+    const pose = Array.isArray(msg.p) && msg.p.length === 33 && window.NMStick;
+    const hands = !pose && Array.isArray(msg.h) && msg.h.length && window.NMStick;
+    const kind = pose ? 'pose' : hands ? 'hands' : 'lines';
+    let raw, nl = 0, nd = 0;
+    if (hands) {                                    // hand exercise: 21 points per hand, with the side
+        skHandSides = msg.h.map(hd => hd.side);
+        raw = new Float64Array(msg.h.length * 42);
+        let i = 0;
+        for (const hd of msg.h) for (const q of hd.pts) { raw[i++] = q[0]; raw[i++] = q[1]; }
+        nd = msg.h.length;                          // same-check below: same number of hands
+        skVis = null; skStates = null;
+    } else if (pose) {
+        raw = new Float64Array(66);
+        skVis = new Float64Array(33);
+        skStates = new Uint8Array(33);
+        msg.p.forEach((q, j) => {
+            raw[2 * j] = q[0]; raw[2 * j + 1] = q[1]; skVis[j] = q[2];
+            skStates[j] = q.length > 3 ? q[3] : (q[2] >= 0.5 ? 1 : 0);
+        });
+    } else {
+        nl = msg.l.length; nd = msg.d.length;
+        raw = new Float64Array(nl * 4 + nd * 2);
+        let i = 0;
+        for (const l of msg.l) { raw[i++] = l[0]; raw[i++] = l[1]; raw[i++] = l[2]; raw[i++] = l[3]; }
+        for (const d of msg.d) { raw[i++] = d[0]; raw[i++] = d[1]; }
+        skVis = null; skStates = null;
+    }
+    const n = raw.length;
 
     // Blend only if it is the same set of joints as last time and nothing jumped.
-    let same = skX && skN.l === nl && skN.d === nd;
+    let same = skX && skKind === kind && skX.length === n && skN.l === nl && skN.d === nd;
+    skKind = kind;
     if (same) {
         for (let k = 0; k < n; k++) {
             if (Math.abs(raw[k] - skX[k]) > SK_SNAP_DIST) { same = false; break; }
@@ -354,15 +391,64 @@ function camRenderLoop() {
     const h = Math.round(w * camVideo.videoHeight / camVideo.videoWidth);
     if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
     const c = cv.getContext('2d');
-    c.save();
-    c.translate(w, 0);
-    c.scale(-1, 1);
-    c.drawImage(camVideo, 0, 0, w, h);
-    c.restore();
-    const sk = camSkelFrame(performance.now());
-    if (!sk) return;
+    // Avatar = light stage (exercise mode only)
+    const avatar = cameraView === 'avatar' && sessionMode !== 'game';
+    // Rehab Runner shows the plain camera picture: no skeleton on screen, the joints are still
+    // measured and passed to the game (window.NMLivePose) for the knee-lift line.
+    const plainCamera = sessionMode === 'game' && selectedGameId === 'rehab_runner';
+    if (avatar) {
+        c.fillStyle = '#F1EFEA';                     // light stage (theme surface tone), like the review page
+        c.fillRect(0, 0, w, h);
+    } else {
+        c.save();
+        c.translate(w, 0);
+        c.scale(-1, 1);
+        c.drawImage(camVideo, 0, 0, w, h);
+        c.restore();
+    }
+    const now = performance.now();
+    const sk = camSkelFrame(now);
+    if (!sk) {
+        setPartWarning('');
+        if (cameraActive && sessionMode !== 'game' && skKind === 'pose') setTracking('Lost', 'lost');
+        return;
+    }
+    if (skKind === 'pose' && skVis) {
+        const rows = [];
+        for (let j = 0; j < 33; j++) rows.push([sk[2 * j], sk[2 * j + 1], skVis[j]]);
+        // frame was flipped before inference -> MediaPipe's left_* is the patient's right
+        const P = NMStick.fromLandmarks(rows, { mirroredNames: true, aspect: w / h, states: skStates });
+        window.NMLivePose = { rows, w, h, t: now };   // games read the patient's own joints (Rehab Runner)
+        if (plainCamera) return;
+        const map = NMStick.frameMapper(w, h);
+        // Avatar view: full figure with the grey head. Video view: the face stays visible (head dot only).
+        NMStick.draw(c, P, { map, head: avatar ? 'oval' : 'marker', onImage: !avatar });
+        if (sessionMode === 'game') return;            // game panel: figure only, no exercise labels / warnings
+        const cfg = currentExerciseConfig();
+        if (cfg && !isBalanceExercise()) {
+            const sides = selectedSide === 'both' ? ['left', 'right'] : [selectedSide];
+            NMStick.drawAngleLabels(c, P, cfg.angle_joints, sides, { map });
+        }
+        if (now - partWarnCheckedAt > 300) {            // which body parts this exercise needs are out of view
+            partWarnCheckedAt = now;
+            const need = cfg ? sideLandmarks(cfg.required_landmarks) : [];
+            const parts = cfg ? NMStick.hiddenParts(P, need, 0.5) : [];
+            updateTracking(P, need);
+            setPartWarning(parts.length ? `${capitalise(parts.join(', '))} not visible. Step back or adjust the camera` : '');
+        }
+        return;
+    }
+    setPartWarning('');
+    if (skKind === 'hands' && skHandSides) {         // same colour rule as the body: left pink, right blue
+        const hands = skHandSides.map((side, k) => ({
+            side, pts: Array.from({ length: 21 }, (_, j) => [sk[k * 42 + 2 * j], sk[k * 42 + 2 * j + 1]]),
+        }));
+        NMStick.drawHands(c, hands, { onImage: !avatar });
+        return;
+    }
+    // fallback (no point data from the server): plain lines in the renderer's bone colour
     c.lineWidth = Math.max(2, w / 320);
-    c.strokeStyle = '#00a0ff';
+    c.strokeStyle = '#F2F4F7';
     c.lineCap = 'round';
     c.beginPath();
     let i = 0;
@@ -372,8 +458,8 @@ function camRenderLoop() {
     }
     c.stroke();
     const rad = Math.max(3, w / 200);
-    c.fillStyle = '#78e600';
-    c.strokeStyle = '#ffffff';
+    c.fillStyle = '#ffffff';
+    c.strokeStyle = 'rgba(0,0,0,.45)';
     c.lineWidth = 1;
     for (let n = 0; n < skN.d; n++, i += 2) {
         c.beginPath();
@@ -383,9 +469,155 @@ function camRenderLoop() {
     }
 }
 
+// ── Stick figure helpers ─────────────────────────────────────────────────────
+function setCameraView(view) {
+    cameraView = view === 'avatar' ? 'avatar' : 'video';
+    try { localStorage.setItem('nm.cameraView', cameraView); } catch (e) {}
+    document.querySelectorAll('#viewToggle .dur-btn').forEach(b =>
+        b.classList.toggle('active', b.dataset.view === cameraView));
+    document.querySelector('.camera-container')?.classList.toggle('avatar-view', cameraView === 'avatar');
+}
+
+function setPartWarning(text) {
+    const el = document.getElementById('partWarning');
+    const legend = document.getElementById('sidesLegend');
+    const figure = !!(skKind === 'pose' && skX && cameraActive && sessionMode !== 'game');
+    if (legend) legend.classList.toggle('active', figure);
+    // the angle labels drawn at the joints replace the corner badges while the stick figure shows
+    document.getElementById('poseBadges')?.classList.toggle('figure-hidden', figure);
+    if (!el || text === partWarnText) return;
+    partWarnText = text;
+    el.textContent = text;
+    el.classList.toggle('active', !!text);
+    if (text) document.getElementById('noPoseWarning').style.display = 'none';   // the specific message wins
+}
+
+const capitalise = (s) => s ? s[0].toUpperCase() + s.slice(1) : s;
+
+// Tracking quality = share of the points this exercise needs that are tracked right now
+// (held points count half: they are briefly hidden and shown at their last good position).
+function updateTracking(P, need) {
+    if (!P || !need || !need.length) { setTracking(P ? 'Good' : 'Lost', P ? 'good' : 'lost'); return; }
+    let score = 0;
+    for (const n of need) {
+        const p = P[n];
+        if (p && p.v > 0) score += p.h ? 0.5 : 1;
+    }
+    const pct = Math.round(score / need.length * 100);
+    if (pct >= 90) setTracking(`Good ${pct}%`, 'good');
+    else if (pct >= 50) setTracking(`Partial ${pct}%`, 'partial');
+    else setTracking(`Lost ${pct}%`, 'lost');
+}
+
+let trackingText = null;
+function setTracking(text, level) {
+    if (text === trackingText) return;
+    trackingText = text;
+    const el = document.getElementById('trackingQuality');
+    if (!el) return;
+    el.textContent = text;
+    el.style.color = level === 'good' ? '#1D8A6D' : level === 'partial' ? '#D68F35' : level === 'lost' ? '#D9503E' : '';
+}
+
+// Required landmarks of the chosen side only (side selector: patient's real side).
+function sideLandmarks(names) {
+    const side = document.querySelector('#sideSelector .dur-btn.active')?.dataset.side || 'both';
+    if (side === 'both') return names || [];
+    const other = side === 'left' ? 'right_' : 'left_';
+    return (names || []).filter(n => !n.startsWith(other));
+}
+
+function currentExerciseConfig() {
+    const name = (document.getElementById('exerciseType')?.value || '').trim().toLowerCase();
+    return exerciseConfigs.find(c => (c.legacy_names || []).concat([c.name, c.id])
+        .some(n => String(n).toLowerCase() === name)) || null;
+}
+
+async function loadExerciseConfigs() {
+    try {
+        const res = await fetch('/api/exercises');
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        exerciseConfigs = await res.json();
+    } catch (e) {
+        console.warn('exercise configs:', e);          // the page works without them (no angle labels / part warnings)
+        exerciseConfigs = [];
+    }
+}
+
+// ── Timed cues: every per-rep feedback that asks for a correction, with its time ──
+function resetCues() {
+    sessionCues = []; cuesSeen = 0;
+    renderCues();
+}
+
+function recordCues() {
+    let doneCount = repDetails.slice(0, cuesSeen).filter(d => d.done).length;
+    for (let i = cuesSeen; i < repDetails.length; i++) {
+        const d = repDetails[i] || {};
+        if (d.done) doneCount++;
+        const msg = String(d.feedback || '').trim();
+        if (msg && msg !== 'Good rep') {
+            sessionCues.push({ t: elapsedSec, attempt: i + 1, rep: d.done ? doneCount : null, message: msg });
+        }
+    }
+    if (repDetails.length !== cuesSeen) { cuesSeen = repDetails.length; renderCues(); }
+}
+
+// Live cues (posture etc.) from the exercise config, evaluated on the server every frame.
+// Each fired cue has a number; show and save each one once, only during a session.
+function handleLiveCues(list, accept) {
+    if (!Array.isArray(list) || !list.length) return;
+    let changed = false;
+    for (const c of list) {
+        if (!(c.n > lastLiveCue)) continue;
+        lastLiveCue = c.n;
+        if (!accept || !sessionActive || sessionMode === 'game') continue;
+        sessionCues.push({ t: elapsedSec, attempt: null, rep: null, message: c.message, kind: 'posture' });
+        showLiveCue(c.message, c.severity);
+        changed = true;
+    }
+    if (changed) renderCues();
+}
+
+function showLiveCue(message, severity) {
+    const el = document.getElementById('liveCue');
+    if (!el) return;
+    el.textContent = message;
+    el.classList.toggle('warn', severity === 'warn');
+    el.classList.add('active');
+    clearTimeout(liveCueTimer);
+    liveCueTimer = setTimeout(() => el.classList.remove('active'), 3500);
+}
+
+function renderCues() {
+    const sec = document.getElementById('cueSection'), list = document.getElementById('cueFeed');
+    if (!sec || !list) return;
+    sec.style.display = sessionCues.length ? '' : 'none';
+    list.replaceChildren();
+    const fmt = (s) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+    sessionCues.slice().reverse().forEach(c => {
+        const li = document.createElement('li');
+        const t = document.createElement('span'); t.className = 'cue-time'; t.textContent = fmt(c.t);
+        const m = document.createElement('span'); m.className = 'cue-msg';
+        m.innerHTML = '<i class="fas fa-comment-dots"></i>'; m.append(c.message);
+        const r = document.createElement('span'); r.className = 'cue-rep';
+        r.textContent = c.kind === 'posture' ? 'Posture' : (c.rep ? `Rep ${c.rep}` : 'Incomplete');
+        li.append(t, m, r);
+        list.appendChild(li);
+    });
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    setCameraView(cameraView);
+    loadExerciseConfigs().then(() => { applyActiveJointUI(); refreshBaseline(); });
+});
+
 function camCleanup() {
     if (camRaf) { cancelAnimationFrame(camRaf); camRaf = null; }
     skX = skDX = skShown = null;
+    skKind = 'lines'; skVis = null; skStates = null;
+    setPartWarning('');
+    setTracking('--', '');
     skN = { l: 0, d: 0 };
     skLastRender = 0;
     camSentAt.length = 0;
@@ -522,12 +754,21 @@ async function syncExerciseType() {
 // to the closest existing group instead of silently falling through to a
 // wrong default.
 function getActiveJointGroup() {
+    // Stage 9: from the exercise config when it is loaded (tracker + primary joints)
+    const cfg = currentExerciseConfig();
+    if (cfg) {
+        if (cfg.tracker === 'hands') return 'finger';
+        const ids = cfg.primary_joint_ids || [];
+        if (!ids.length) return 'all';                       // no joint angle (Balance)
+        const known = ids.find(j => ['shoulder', 'elbow', 'knee', 'hip', 'ankle'].includes(j));
+        return known || 'none';                              // e.g. a trunk-only exercise: no limb badge
+    }
     const ex = (document.getElementById('exerciseType')?.value || '').toLowerCase();
     if (ex.includes('balance'))                                  return 'all';
     if (ex.includes('grip') || ex.includes('finger'))            return 'finger'; // Hand Grip Exercise — MediaPipe Hands, dedicated group
     if (ex.includes('hand'))                                     return 'elbow'; // old pose-only Hand Rehab — no dedicated hand badge, closest group
-    if (ex.includes('ankle'))                                    return 'knee';  // no dedicated ankle badge — closest group
-    if (ex.includes('hip'))                                      return 'all';   // spans shoulder+knee area — show all rather than mis-dim
+    if (ex.includes('ankle'))                                    return 'ankle';
+    if (ex.includes('hip'))                                      return 'hip';
     if (ex.includes('shoulder') || ex.includes('arm'))           return 'shoulder';
     if (ex.includes('elbow'))                                    return 'elbow';
     if (ex.includes('knee') || ex.includes('squat') || ex.includes('leg'))
@@ -542,7 +783,8 @@ function getActiveJointGroup() {
 function applyActiveJointUI() {
     const active = getActiveJointGroup();
     document.querySelectorAll('[data-joint]').forEach(el => {
-        const groupOk = active === 'all' || el.dataset.joint === active;
+        // 'all' (Balance) = every body joint; finger rows only belong to the hand exercise
+        const groupOk = active === 'all' ? el.dataset.joint !== 'finger' : el.dataset.joint === active;
         const side    = el.dataset.side; // undefined for side-agnostic items (fingers)
         const sideOk  = !side || selectedSide === 'both' || side === selectedSide;
         const isActive = groupOk && sideOk;
@@ -692,32 +934,29 @@ async function relockFocus() {
 // Pose data handler 
 function handlePoseData(data, fresh = true) {
     poseDetected = !!data.detected;
+    if (!(sessionActive && repsSyncReady && fresh)) handleLiveCues(data.live_cues, false);
     applyFocusState(data.focus);
 
-    document.getElementById('noPoseWarning').style.display  = (poseDetected || focusState === 'holding') ? 'none' : 'block';
-    document.getElementById('detectionStatus').textContent  = poseDetected ? 'Yes' : 'No';
-    document.getElementById('detectionStatus').style.color  = poseDetected ? '#1D8A6D' : '#D9503E';
+    document.getElementById('noPoseWarning').style.display  = (poseDetected || focusState === 'holding' || partWarnText) ? 'none' : 'block';
+    if (skKind !== 'pose') setTracking(poseDetected ? 'Good' : 'Lost', poseDetected ? 'good' : 'lost');
     if (sessionActive && repsSyncReady && fresh && data.reps != null) {
         repCount = data.reps;
         // Per-rep scores come straight from the server (see MetricsState.get_rep_scoring)
         if (Array.isArray(data.rep_scores)) repScores = data.rep_scores;
-        if (Array.isArray(data.rep_details)) repDetails = data.rep_details;
+        if (Array.isArray(data.rep_details)) { repDetails = data.rep_details; recordCues(); }
+        handleLiveCues(data.live_cues, true);
         liveRepRom = data.rep_live_rom != null ? data.rep_live_rom : null;
         liveRepScore  = data.rep_live != null ? data.rep_live : null;
         repIncomplete = data.rep_incomplete || 0;
         renderRepScores();
-        const repGoal = parseInt(document.getElementById('targetReps').value);
-        if (sessionMode === 'exercise' && repGoal > 0 && repCount >= repGoal) {
-            // A rep is counted the moment it reaches the target but is only scored once the
-            // arm comes back down, so give the last rep a moment to finish before ending.
-            if (!goalReachedAt) goalReachedAt = performance.now();
-            const lastRepScored = repScores.length >= repGoal;
-            if (lastRepScored || performance.now() - goalReachedAt > 4000) {
-                updateAnalytics(data.primary_angle, parseInt(document.getElementById('targetRom').value) || 90);
-                showToast('🎯 Target reps completed! Session ending...', 'success');
-                stopSession();
-                return;
-            }
+        renderMatch(data.rep_last_match);
+        const repGoal = exerciseRepGoal();
+        if (sessionMode === 'exercise' && repGoal > 0 && repCount >= repGoal && !goalReachedAt) {
+            // The session runs for the whole time that was set; reaching the rep target is
+            // celebrated once and the patient can keep going until the time is up.
+            goalReachedAt = performance.now();
+            goalReachedAtSec = elapsedSec;
+            showToast(`🎯 Target of ${repGoal} reps reached! Keep going until the time is up`, 'success', 4000);
         }
     }
     if (!poseDetected) return;
@@ -766,7 +1005,15 @@ function handlePoseData(data, fresh = true) {
             updateBadge('badge_r_knee',    'R.Knee',    A('knee','right'),  targetRom);
         }
     }
-    if (active === 'all' || active === 'finger') {
+    if (active === 'all' || active === 'hip') {
+        if (selectedSide === 'both' || selectedSide === 'left')  set('leftHipAngle',  A('hip', 'left'));
+        if (selectedSide === 'both' || selectedSide === 'right') set('rightHipAngle', A('hip', 'right'));
+    }
+    if (active === 'all' || active === 'ankle') {
+        if (selectedSide === 'both' || selectedSide === 'left')  set('leftAnkleAngle',  A('ankle', 'left'));
+        if (selectedSide === 'both' || selectedSide === 'right') set('rightAnkleAngle', A('ankle', 'right'));
+    }
+    if (active === 'finger') {
         // ang.index/middle/ring/pinky/thumb come from MediaPipe Hands
         // finger-curl calculation (see metrics.compute_finger_curl_angles) —
         // ~170-180° = extended, ~40-70° = curled into a fist.
@@ -805,10 +1052,14 @@ function romFromAngle(id, angle) {
 }
 
 function isBalanceExercise() {
+    const cfg = currentExerciseConfig();
+    if (cfg) return cfg.tracker === 'pose' && !(cfg.primary_joint_ids || []).length;
     return (document.getElementById('exerciseType')?.value || '').toLowerCase().includes('balance');
 }
 
 function isFingerExercise() {
+    const cfg = currentExerciseConfig();
+    if (cfg) return cfg.tracker === 'hands';
     const ex = (document.getElementById('exerciseType')?.value || '').toLowerCase();
     return ex.includes('grip') || ex.includes('finger');
 }
@@ -824,8 +1075,173 @@ function updateBadge(id, label, angle, targetRom) {
 }
 
 // Session start / stop 
+// ── Therapist baseline (Stage 5) ─────────────────────────────────────────────
+// Record once per exercise: the therapist does a few slow, full reps in front of the camera.
+// Only coordinates and angles are stored (baselines/<exercise>/), never video.
+const baselineState = { recording: false, exerciseId: null, preview: null, info: null, poll: null, busy: false };
+
+async function refreshBaseline() {
+    const grp = document.getElementById('baselineGroup');
+    if (!grp) return;
+    const cfg = currentExerciseConfig();
+    if (!cfg || !cfg.baseline_supported || sessionMode === 'game') { grp.style.display = 'none'; return; }
+    grp.style.display = '';
+    if (!baselineState.recording && !baselineState.preview) {
+        try {
+            const res = await fetch(`/api/baselines/${encodeURIComponent(cfg.id)}`);
+            baselineState.info = res.ok ? await res.json() : null;
+        } catch (e) { baselineState.info = null; }
+        const cap = baselineState.info && baselineState.info.capture;
+        if (cap && cap.active) {                       // page reloaded while recording
+            baselineState.recording = true; baselineState.exerciseId = cfg.id; startBaselinePoll();
+        } else if (cap && cap.pending) {
+            baselineState.preview = cap.pending; baselineState.exerciseId = cfg.id;
+        }
+    }
+    renderBaseline(cfg);
+}
+
+function renderBaseline(cfg) {
+    const tag = document.getElementById('baselineTag'), meta = document.getElementById('baselineMeta');
+    const actions = document.getElementById('baselineActions'), prev = document.getElementById('baselinePreview');
+    if (!tag) return;
+    actions.replaceChildren();
+    const button = (label, cls, fn) => {
+        const b = document.createElement('button');
+        b.className = cls; b.type = 'button'; b.textContent = label; b.disabled = baselineState.busy;
+        b.addEventListener('click', fn);
+        actions.appendChild(b);
+    };
+    prev.style.display = 'none';
+    tag.style.display = ''; meta.style.display = '';
+    const row = tag.closest('.baseline-row');
+    row.classList.remove('idle');
+    if (baselineState.recording) {
+        tag.className = 'baseline-tag recording'; tag.textContent = 'Recording';
+        const st = baselineState.status || {};
+        meta.textContent = `Do 3 slow, full reps. ${Math.round(st.seconds || 0)} s · ${st.frames || 0} frames`;
+        button('Stop', 'btn-danger', stopBaseline);
+        return;
+    }
+    if (baselineState.preview) {
+        const p = baselineState.preview;
+        tag.className = 'baseline-tag preview'; tag.textContent = 'Check and save';
+        meta.textContent = 'Not saved yet.';
+        prev.replaceChildren();
+        const line = document.createElement('div');
+        const bits = [`${p.reps} rep${p.reps === 1 ? '' : 's'}`, `${p.duration_s} s`,
+                      `tracking ${Math.round((p.tracking_coverage || 0) * 100)}%`];
+        if (p.rom_peak_mean != null) bits.push(`avg peak ${Math.round(p.rom_peak_mean)}°`);
+        const strong = document.createElement('strong'); strong.textContent = bits.join(' · ');
+        line.appendChild(strong);
+        prev.appendChild(line);
+        (p.warnings || []).forEach(w => {
+            const d = document.createElement('div'); d.className = 'warn';
+            d.innerHTML = '<i class="fas fa-exclamation-triangle"></i>'; d.append(w);
+            prev.appendChild(d);
+        });
+        prev.style.display = '';
+        button('Save baseline', 'btn-primary', saveBaseline);
+        button('Discard', 'btn-secondary', discardBaseline);
+        return;
+    }
+    // idle: just the button (no status notes)
+    tag.style.display = 'none'; meta.style.display = 'none';
+    row.classList.add('idle');
+    const info = baselineState.info;
+    if (info && info.exists) button('Re-record', 'btn-secondary', startBaseline);
+    else button('Record baseline', 'btn-primary', startBaseline);
+}
+
+function startBaselinePoll() {
+    stopBaselinePoll();
+    baselineState.poll = setInterval(async () => {
+        try {
+            const res = await fetch(`/api/baselines/${encodeURIComponent(baselineState.exerciseId)}`);
+            if (res.ok) baselineState.status = (await res.json()).capture;
+        } catch (e) { /* keep the last status */ }
+        const cfg = currentExerciseConfig();
+        if (cfg) renderBaseline(cfg);
+    }, 700);
+}
+function stopBaselinePoll() { if (baselineState.poll) { clearInterval(baselineState.poll); baselineState.poll = null; } }
+
+async function baselineRequest(action, body) {
+    baselineState.busy = true;
+    try {
+        const res = await fetch(`/api/baselines/${encodeURIComponent(baselineState.exerciseId)}/${action}`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+        return data;
+    } finally { baselineState.busy = false; }
+}
+
+async function startBaseline() {
+    const cfg = currentExerciseConfig();
+    if (!cfg) return;
+    if (!cameraActive) { showToast('Start the camera first', 'error'); return; }
+    if (sessionActive) { showToast('Stop the patient session before recording a baseline', 'error'); return; }
+    if (baselineState.info && baselineState.info.exists &&
+        !confirm('Replace the current baseline? The old one is kept in history.')) return;
+    baselineState.exerciseId = cfg.id;
+    try {
+        await baselineRequest('start', { side: selectedSide });
+        baselineState.recording = true; baselineState.status = { frames: 0, seconds: 0 };
+        startBaselinePoll();
+        showToast('Recording baseline: do 3 slow, full reps, then press Stop', 'success');
+    } catch (e) { showToast(`Could not start: ${e.message}`, 'error'); }
+    renderBaseline(cfg);
+}
+
+async function stopBaseline() {
+    stopBaselinePoll();
+    try {
+        const data = await baselineRequest('stop');
+        baselineState.preview = data.preview;
+    } catch (e) {
+        showToast(`Baseline not usable: ${e.message}`, 'error');
+        baselineState.preview = null;
+    }
+    baselineState.recording = false;
+    const cfg = currentExerciseConfig();
+    if (cfg) renderBaseline(cfg);
+}
+
+async function saveBaseline() {
+    try {
+        await baselineRequest('save');
+        showToast('Baseline saved', 'success');
+        baselineState.preview = null;
+        await loadExerciseConfigs();                    // has_baseline changed
+    } catch (e) { showToast(`Could not save: ${e.message}`, 'error'); }
+    refreshBaseline();
+}
+
+async function discardBaseline() {
+    try { await baselineRequest('discard'); } catch (e) { /* nothing pending anyway */ }
+    baselineState.preview = null;
+    refreshBaseline();
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    document.getElementById('exerciseType')?.addEventListener('change', () => {
+        if (!baselineState.recording && !baselineState.preview) refreshBaseline();
+        else {
+            const cfg = currentExerciseConfig();
+            const grp = document.getElementById('baselineGroup');
+            if (grp && (!cfg || cfg.id !== baselineState.exerciseId)) grp.style.display = 'none';
+            else refreshBaseline();
+        }
+    });
+});
+
 function startSession() {
     if (sessionMode === 'game') { startGameSession(); return; }
+    if (baselineState.recording || baselineState.preview) {
+        showToast('Finish the baseline first: stop, then save or discard it', 'error'); return;
+    }
     if (!document.getElementById('sessionPatientSelect').value) {
         showToast('Please select a patient', 'error'); return;
     }
@@ -853,10 +1269,10 @@ function startSession() {
     currentBalance    = 100;
     currentFatigue    = 0;
     _timeline = [];
-    repScores = []; repDetails = [];
+    repScores = []; repDetails = []; resetCues();
     liveRepScore = null;
     repIncomplete = 0;
-    goalReachedAt = 0; window._overtimeToastShown = false;
+    goalReachedAt = 0; goalReachedAtSec = null; sessionEndedBy = 'manual'; sessionPlan = null; 
     renderRepScores();
 
     // Reset server-side rep counter + stability buffer for this new
@@ -894,9 +1310,18 @@ function startSession() {
 
     updateTimerRing();
 
+    startExerciseClocks();
+
+    showToast('Session started!', 'success');
+}
+
+// The session clocks (also restarted by NMResume after a page refresh)
+function startExerciseClocks() {
     // Elapsed timer
     elapsedTimer = setInterval(() => {
-        elapsedSec++;
+        // from the wall clock, so the time keeps running across a page refresh
+        elapsedSec = Math.max(0, Math.floor((Date.now() - sessionStartTime) / 1000));
+        window.NMResume?.save();
         const m = String(Math.floor(elapsedSec/60)).padStart(2,'0');
         const s = String(elapsedSec%60).padStart(2,'0');
         document.getElementById('sessionTimer').textContent = `${m}:${s}`;
@@ -904,7 +1329,7 @@ function startSession() {
 
     // Countdown timer
     countdownTimer = setInterval(() => {
-        countdownLeft--;
+        countdownLeft = Math.max(0, countdownTotal - Math.floor((Date.now() - sessionStartTime) / 1000));
         updateTimerRing();
 
         const rm = String(Math.floor(countdownLeft/60)).padStart(2,'0');
@@ -918,19 +1343,14 @@ function startSession() {
         else arc.style.stroke = '#1D8A6D';
 
         if (countdownLeft <= 0) {
-            const goal = parseInt(document.getElementById('targetReps').value);
-            if (sessionMode === 'exercise' && goal > 0 && repCount < goal) {
-                // Not enough correct reps yet: keep the session running (timer parked at 00:00)
-                // until the target is reached, or the user presses Stop.
-                countdownLeft = 0;
-                if (!window._overtimeToastShown) {
-                    window._overtimeToastShown = true;
-                    showToast(`⏱ Time is over, but only ${repCount}/${goal} correct reps done — keep going!`, 'info', 5000);
-                }
-            } else {
-                showToast('⏰ Time up! Session ending...', 'success');
-                stopSession();
-            }
+            // The time that was set is the session: it ends now, target reached or not
+            // (the report shows reps done against the target).
+            countdownLeft = 0;
+            const goal = exerciseRepGoal();
+            const done = !(goal > 0) || repCount >= goal;
+            showToast(done ? `⏰ Time up! ${repCount} rep${repCount === 1 ? '' : 's'} done, session ending...`
+                           : `⏰ Time up! ${repCount}/${goal} reps done, session ending...`, 'success');
+            stopSession('time');
         }
     }, 1000);
 
@@ -949,12 +1369,12 @@ function startSession() {
         }
     }, 5000);
 
-    showToast('Session started!', 'success');
 }
 
-function stopSession() {
+function stopSession(reason) {
     if (sessionMode === 'game') { stopGameSession(); return; }
     if (!sessionActive) return;
+    sessionEndedBy = reason === 'time' ? 'time' : 'manual';
     sessionActive = false;
     repsSyncReady = false;
 
@@ -971,8 +1391,66 @@ function stopSession() {
     document.getElementById('timerRing').classList.remove('active');
     document.getElementById('remainingTimer').textContent    = '--:--';
 
+    sessionPlan = buildExercisePlan();
+    window.NMResume?.clear();
     saveSession();
     showResultModal();
+}
+
+// ---- Planned vs done (the time set for the session is the plan) ---------------------------
+function buildPlan(o) {
+    const planned = o.planned > 0 ? Math.round(o.planned) : null;
+    const done = Math.round(Math.max(0, planned ? Math.min(o.done, planned) : o.done));
+    const met = o.target > 0 ? o.count >= o.target : null;
+    return {
+        planned_seconds: planned,            // null = no time limit
+        done_seconds: done,
+        ended_by: o.endedBy,                 // 'time' | 'target' | 'manual'
+        unit: o.unit,                        // 'reps' | 'steps' | 'balloons'
+        target: o.target > 0 ? o.target : null,
+        count: o.count,
+        target_met: met,
+        target_met_at_s: met && o.metAt != null ? Math.round(o.metAt) : null,
+        per_min: done > 0 ? +(o.count / (done / 60)).toFixed(1) : null,
+    };
+}
+
+// A timed exercise session has NO rep target: the patient does as many good reps as they can
+// in the time that was set and that count is the result. (Every exercise session is timed;
+// the rep target only applies if one ever runs without a time limit.)
+function exerciseRepGoal() {
+    if (countdownTotal > 0) return 0;
+    return parseInt(document.getElementById('targetReps').value) || 0;
+}
+
+function buildExercisePlan() {
+    const goal = exerciseRepGoal();
+    return buildPlan({ planned: countdownTotal, done: elapsedSec, endedBy: sessionEndedBy, unit: 'reps',
+                       target: isBalanceExercise() ? 0 : goal, count: repCount, metAt: goalReachedAtSec });
+}
+
+const fmtClock = s => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(Math.round(s) % 60).padStart(2, '0')}`;
+
+// The strip at the top of the result card: time planned vs done, how it ended, target and pace
+function renderPlanStrip(plan) {
+    const box = document.getElementById('resultPlan');
+    if (!box) return;
+    const durTile = document.querySelector('#resultModal .result-stat:first-child');   // "Duration": the Time tile covers it
+    if (durTile) durTile.style.display = plan ? 'none' : '';
+    if (!plan) { box.style.display = 'none'; return; }
+    const ended = { time: '⏰ Time up', target: '🎯 Target reached', manual: '⏹ Stopped early' }[plan.ended_by] || '';
+    const items = [];
+    items.push(['Time', plan.planned_seconds ? `${fmtClock(plan.done_seconds)} / ${fmtClock(plan.planned_seconds)}` : fmtClock(plan.done_seconds), ended]);
+    if (plan.target) {
+        items.push([`Target ${plan.unit}`, `${plan.count} / ${plan.target}`,
+                    plan.target_met ? `✓ Met${plan.target_met_at_s != null ? ' at ' + fmtClock(plan.target_met_at_s) : ''}` : '✗ Not met']);
+    } else if (plan.count) {
+        items.push([plan.unit[0].toUpperCase() + plan.unit.slice(1), String(plan.count), '']);
+    }
+    if (plan.per_min != null && plan.count) items.push(['Pace', `${plan.per_min}`, `${plan.unit} / min`]);
+    box.innerHTML = items.map(([k, v, sub]) =>
+        `<div class="plan-item"><div class="plan-k">${k}</div><div class="plan-v">${v}</div><div class="plan-s ${sub.startsWith('✗') ? 'bad' : sub.startsWith('✓') ? 'ok' : ''}">${sub}</div></div>`).join('');
+    box.style.display = '';
 }
 
 function updateTimerRing() {
@@ -1004,15 +1482,18 @@ function updateAnalytics(primaryAngle, targetRom) {
         currentAccuracy = Math.min(100, (currentStability + currentBalance) / 2);
     }
 
-    const targetReps = parseInt(document.getElementById('targetReps').value) || 1;
+    const targetReps = exerciseRepGoal();
     document.getElementById('accuracyDisplay').textContent   = `${Math.round(currentAccuracy)}%`;
     document.getElementById('accuracyProgress').style.width  = `${currentAccuracy}%`;
     document.getElementById('romDisplay').textContent        = `${Math.round(currentRom)}°`;
     document.getElementById('romProgress').style.width       = `${Math.min(100, (currentRom/targetRom)*100)}%`;
     document.getElementById('stabilityDisplay').textContent  = `${Math.round(currentStability)}%`;
     document.getElementById('stabilityProgress').style.width = `${currentStability}%`;
-    document.getElementById('repCounter').textContent        = `${repCount} / ${targetReps}`;
-    document.getElementById('repProgress').style.width       = `${Math.min(100, (repCount/targetReps)*100)}%`;
+    // timed: just the count, the bar shows how much of the time has gone
+    document.getElementById('repCounter').textContent        = targetReps ? `${repCount} / ${targetReps}` : `${repCount}`;
+    document.getElementById('repProgress').style.width       = targetReps
+        ? `${Math.min(100, (repCount / targetReps) * 100)}%`
+        : `${countdownTotal > 0 ? Math.min(100, (elapsedSec / countdownTotal) * 100) : 0}%`;
 
     updateFeedback(currentAccuracy, currentRom);
 }
@@ -1038,7 +1519,16 @@ function renderRepScores() {
         box.appendChild(el);
     };
     repScores.forEach((v, i) => chip(`Rep ${i + 1}: ${Math.round(v)}%`, scoreColor(v)));
+    if (!repScores.length) renderMatch(null);
     if (repIncomplete > 0) chip(`Incomplete: ${repIncomplete}`, '#8a96a3');
+}
+
+// Stage 6: the last finished rep's match with the therapist baseline (0-100); blank without one
+function renderMatch(match) {
+    const el = document.getElementById('matchDisplay');
+    if (!el) return;
+    const text = match != null ? `Match with baseline: ${Math.round(match)}` : '';
+    if (el.textContent !== text) el.textContent = text;
 }
 
 // Scores to report when the session ends. If it is stopped while the last counted rep is
@@ -1057,7 +1547,7 @@ function getFinalAttempts() {
                                         speed: d.speed || 0, feedback: d.feedback || '',
                                         stability: d.stability ?? null, smoothness: d.smoothness ?? null,
                                         balance: d.balance ?? null, duration: d.duration || 0,
-                                        joints: d.joints || {} }));
+                                        joints: d.joints || {}, match: d.match ?? null }));
     const correct = list.filter(d => d.done).length;
     if (correct < repCount && liveRepScore != null)
         list.push({ done: true, score: liveRepScore, rom: liveRepRom || 0, speed: 0, feedback: 'Stopped during this rep',
@@ -1128,6 +1618,7 @@ function showResultModal() {
     document.getElementById('res_rom').textContent       = `${avgRom}°`;
     document.getElementById('res_stability').textContent = `${avgStab}%`;
 
+    renderPlanStrip(sessionPlan);
     const ex = document.getElementById('exerciseType').value;
     document.getElementById('resultSubtitle').textContent =
         `${ex} · ${durStr} · ${document.querySelector('#sessionPatientSelect option:checked')?.textContent || ''}`;
@@ -1185,7 +1676,7 @@ function closeResult() {
     // Reset UI
     currentAccuracy=currentRom=currentStability=repCount=elapsedSec=0;
     currentSmoothness=100; currentBalance=100; currentFatigue=0;
-    repScores = []; repDetails = []; liveRepRom = null; liveRepScore = null; repIncomplete = 0; goalReachedAt = 0;
+    repScores = []; repDetails = []; resetCues(); liveRepRom = null; liveRepScore = null; repIncomplete = 0; goalReachedAt = 0;
     renderRepScores();
     document.getElementById('sessionTimer').textContent    = '00:00';
     document.getElementById('remainingTimer').textContent  = '--:--';
@@ -1204,7 +1695,7 @@ function closeResult() {
 async function saveSession() {
     const patientId    = document.getElementById('sessionPatientSelect').value;
     const exerciseType = document.getElementById('exerciseType').value;
-    const targetReps   = parseInt(document.getElementById('targetReps').value);
+    const targetReps   = exerciseRepGoal();          // 0 = timed session, no rep target
 
     const jointAngles = [];
     document.querySelectorAll('.angle-item').forEach(item => {
@@ -1289,12 +1780,16 @@ async function saveSession() {
             speed:             +a.speed.toFixed(1),
             feedback:          a.feedback,
             is_completed:      a.done,
+            dtw_score:         a.match,                 // Stage 6: match with the baseline (null = none)
         })),
         session_data:        { timeline: _timeline, rep_scores: scoresForSave, incomplete_attempts: repIncomplete,
                                rep_joints: attemptsForSave.map(a => a.joints),   // per rep: degrees each joint moved
                                rep_stats:  attemptsForSave.map(a => ({ stab: a.stability, smooth: a.smoothness,
                                                                        bal: a.balance, secs: a.duration })),
-                               recording_id: currentRecordingId },
+                               recording_id: currentRecordingId,
+                               target_rom: parseFloat(document.getElementById('targetRom').value) || null,
+                               plan: sessionPlan,     // planned time vs done, how it ended, target met (at), pace
+                               cues: sessionCues },   // [{t: seconds, attempt, rep, message}] for the review page
     };
 
     return saveSessionPayload(payload, true);
@@ -1407,6 +1902,7 @@ function selectSessionMode(btn, mode) {
     }).catch(e => console.error('session/mode failed:', e));
 
     if (mode === 'game' && gameListCache.length === 0) loadGames();
+    refreshBaseline();                               // the baseline row is for exercises only
 }
 
 // Populate the game dropdown from the registry
@@ -1440,7 +1936,16 @@ function onGameTypeChange() {
     syncGameStageView();
     const descWrap = document.getElementById('gameDescriptionWrap');
     if (g && g.description) {
-        document.getElementById('gameDescription').textContent = g.description;
+        const box = document.getElementById('gameDescription');
+        box.textContent = g.description;
+        // Muscles from the game's config (exercises/games/*.json), like the exercise hint
+        const cfg = (exerciseConfigs || []).find(c => c.id === g.id);
+        if (cfg && (cfg.muscles || []).length) {
+            const w = document.createElement('div');
+            w.className = 'target-hint';
+            w.textContent = 'Works: ' + cfg.muscles.join(', ');
+            box.appendChild(w);
+        }
         descWrap.style.display = 'block';
     } else {
         descWrap.style.display = 'none';
@@ -1462,6 +1967,10 @@ function selectGameDuration(btn, sec) {
     document.querySelectorAll('#gameDurationSelector .dur-btn').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
     gameDurationTotal = sec; // 0 = no time limit
+    // A timed game has no target: it counts what is done in the time. The target only
+    // applies to "No Limit" (the game ends when it is reached).
+    const grp = document.getElementById('gameTargetGroup');
+    if (grp) grp.style.display = sec > 0 ? 'none' : '';
 }
 
 // Start a game session: select the engine, push target/duration, calibrate, poll status
@@ -1484,7 +1993,7 @@ async function startGameSession() {
         if (!sel.success) { showToast('Could not select game', 'error'); return; }
 
         const targetStepsRaw = parseInt(document.getElementById('targetSteps').value);
-        const targetSteps = (targetStepsRaw > 0) ? targetStepsRaw : null;
+        const targetSteps = (targetStepsRaw > 0 && !(gameDurationTotal > 0)) ? targetStepsRaw : null;   // timed: no target
         const durationSeconds = gameDurationTotal > 0 ? gameDurationTotal : null;
 
         await fetch('/api/game/target', {
@@ -1515,7 +2024,7 @@ async function startGameSession() {
     sessionActive     = true;
     sessionStartTime  = Date.now();
     elapsedSec        = 0;
-    gameFinishHandled = false;
+    gameFinishHandled = false; gameTargetToastShown = false;
 
     document.getElementById('startSessionBtn').style.display = 'none';
     document.getElementById('stopSessionBtn').style.display  = 'inline-block';
@@ -1527,7 +2036,7 @@ async function startGameSession() {
 
     document.getElementById('gameCalibDisplay').textContent  = 'Calibrating...';
     document.getElementById('gameCalibProgress').style.width = '0%';
-    document.getElementById('gameTargetDisplay').textContent = `0 / ${targetStepsLabel()}`;
+    document.getElementById('gameTargetDisplay').textContent = targetStepsLabel() ? `0 / ${targetStepsLabel()}` : '0';
     document.getElementById('gameTargetProgress').style.width = '0%';
 
     showGameCanvas();
@@ -1537,8 +2046,9 @@ async function startGameSession() {
 }
 
 function targetStepsLabel() {
+    if (gameDurationTotal > 0) return null;                   // timed: count only
     const v = parseInt(document.getElementById('targetSteps').value);
-    return v > 0 ? v : '∞';
+    return v > 0 ? v : null;
 }
 
 // Cheap DOM writers: the status now arrives with every camera frame (~15-20x/s), so
@@ -1605,7 +2115,13 @@ function applyGameStatus(data) {
         }
     }
 
-    // Auto-finish (target reached or time up)
+    // Target met while a time is still running: celebrate once, keep playing until time is up
+    if (data.target_reached && !data.finished && sessionActive && !gameTargetToastShown) {
+        gameTargetToastShown = true;
+        showToast('🎯 Target reached! Keep going until the time is up', 'success', 4000);
+    }
+
+    // Auto-finish (target reached with no time set, or time up)
     if (data.finished && sessionActive && !gameFinishHandled) {
         gameFinishHandled = true;
         showToast(data.finish_reason === 'target' ? '🎯 Target reached!' : '⏰ Time up!', 'success');
@@ -1647,6 +2163,7 @@ async function stopGameSession() {
 // Common finish path: stop polling, fetch server-tracked summary, save + show result
 async function finishGameSession(reason) {
     sessionActive = false;
+    window.NMResume?.clear();
     clearInterval(gamePollInterval);
     gamePollInterval = null;
     hideGameCanvas();
@@ -1680,6 +2197,14 @@ async function finishGameSession(reason) {
         return;
     }
 
+    const g = gameListCache.find(x => x.id === selectedGameId);
+    const metric = summary.target_metric || 'steps';
+    sessionPlan = buildPlan({
+        planned: summary.duration_seconds || 0, done: summary.elapsed_seconds || elapsedSec || 0,
+        endedBy: reason === 'time' ? 'time' : reason === 'target' ? 'target' : 'manual',
+        unit: metric === 'reps' ? (selectedGameId === 'balloon_pop' ? 'balloons' : 'reps') : metric,
+        target: summary.target_steps || 0, count: summary[metric] || 0, metAt: summary.target_reached_at_s,
+    });
     await saveGameSessionPayload(summary, reason);
     showGameResultModal(summary, reason);
 }
@@ -1716,6 +2241,7 @@ async function saveGameSessionPayload(summary, reason) {
             target_steps:     summary.target_steps,
             duration_seconds: summary.duration_seconds,
             finish_reason:    reason,
+            plan:             sessionPlan,
             events:           summary.events || [],
             recording_id:     currentRecordingId,
             ...part.session_data,
@@ -1744,6 +2270,7 @@ function showGameResultModal(summary, reason) {
 
     const chartWrap = document.querySelector('.result-chart-wrap');
     if (chartWrap) chartWrap.style.display = 'none';
+    renderPlanStrip(sessionPlan);
 
     document.getElementById('resultModal').classList.add('active');
 }
@@ -1778,6 +2305,9 @@ function showToast(message, type='success', duration=3500) {
 
 // Stop camera + release device on page unload (no WS to close anymore)
 window.addEventListener('beforeunload', () => {
+    // A running session survives a refresh (session_resume.js): keep the server's
+    // recording / rep count / game going, the reloaded page picks them up again.
+    if (sessionActive) { window.NMResume?.save(); return; }
     if (cameraActive) {
         // best-effort: fire-and-forget, can't reliably await in beforeunload
         navigator.sendBeacon
