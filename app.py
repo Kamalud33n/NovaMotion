@@ -1,5 +1,6 @@
 import asyncio
 import datetime
+import mimetypes
 from services.timeutil import utc_now
 
 from fastapi import Depends, FastAPI
@@ -36,6 +37,12 @@ if app_settings.cors_origins:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+# Browser-side pose detection (static/vendor/mediapipe): browsers only run an ES module
+# served as JavaScript and only stream-compile wasm served as application/wasm. Some
+# OS mime tables (Windows registry, slim Docker images) miss or mislabel these.
+mimetypes.add_type("text/javascript", ".mjs")
+mimetypes.add_type("application/wasm", ".wasm")
 
 # Public on purpose: login page assets only
 app.mount("/static", StaticFiles(directory="static"), name="static")

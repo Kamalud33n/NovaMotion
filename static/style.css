@@ -467,14 +467,19 @@ body {
 /* ============================================
    CONTENT AREA
    ============================================ */
+/* Short page-enter fade: long enough to feel smooth, short enough that the page never
+   looks faded/disabled while it loads. Off for people who ask for less motion. */
 .content-area {
-    animation: fadeInUp 0.5s ease;
+    animation: fadeInUp 0.25s ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+    .content-area, .animate-slide-up, .animate-scale-in { animation: none; opacity: 1; }
 }
 
 @keyframes fadeInUp {
     from {
         opacity: 0;
-        transform: translateY(20px);
+        transform: translateY(8px);
     }
     to {
         opacity: 1;
@@ -2202,3 +2207,53 @@ select.form-input {
 
 .w-100 { width: 100%; }
 .h-100 { height: 100%; }
+/* ============================================
+   GENERAL OVERFLOW GUARD (all pages)
+   Long text (patient names, emails, exercise names, big numbers) must wrap
+   inside its card instead of running out of it, on every screen size.
+   ============================================ */
+/* Grid and flex items default to min-width:auto, so one long word can push a
+   card wider than its column. Let them shrink to the column instead. */
+[class*="grid"] > *,
+[class*="-row"] > *,
+.session-container > *,
+.pro-kpis > *,
+.form-group,
+.form-group > * {
+    min-width: 0;
+}
+
+/* Cards: wrap long words inside the card. */
+.glass-effect,
+.pro-panel,
+.pro-kpi,
+[class*="card"],
+.exercise-section,
+.analytics-section,
+.modal-content,
+.form-group {
+    min-width: 0;
+    overflow-wrap: break-word;
+}
+
+/* Short text pieces inside cards (values, labels, names, titles, meta lines):
+   break a very long word (an email, an ID) rather than overflow. */
+[class*="card"] :is([class*="value"], [class*="label"], [class*="name"], [class*="title"], [class*="meta"], [class*="email"], h1, h2, h3, h4, p, span),
+.glass-effect :is([class*="value"], [class*="label"], [class*="name"], [class*="title"], [class*="meta"], h1, h2, h3, h4, p),
+.pro-panel :is(h1, h2, h3, h4, p) {
+    overflow-wrap: anywhere;
+}
+
+/* Media never wider than its container. */
+img, video, canvas, svg, iframe {
+    max-width: 100%;
+}
+
+/* Fixed-minimum grid columns must not exceed a narrow phone screen. */
+.patients-grid {
+    grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
+}
+/* Very small phones: big numbers in stat / analytics cards shrink a little. */
+@media (max-width: 400px) {
+    .analytics-value, .stat-value, .pro-kpi-value { font-size: clamp(18px, 7vw, 28px); }
+}

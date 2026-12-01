@@ -74,6 +74,9 @@ class UserContext:
         self.dbg_last = 0.0                 # throttles the REPDBG log line
 
         self.remote_clients = 0             # browser-camera WebSockets open right now
+        # Browser-side pose detection: the focus lock asks the browser's tracker to drop
+        # the person it follows (sent back over /ws/camera, then cleared).
+        self.browser_tracker_reset = False
         self.last_used = time.time()
 
         self._models_lock = threading.Lock()

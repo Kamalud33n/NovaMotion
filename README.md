@@ -60,7 +60,6 @@ thero/
 ├── Dockerfile / docker-compose.yml
 │
 ├── assign_owner.py            # one-off: assign legacy (owner-less) patients to a user
-├── chaneg.py                  # one-off: copy an old SQLite DB into MySQL
 ├── check.py                   # one-off: inspect/reset the admin user directly in MySQL
 │
 ├── routers/
@@ -73,7 +72,6 @@ thero/
 │   ├── auth/                   # login, forgot/reset password, profile
 │   │   ├── login.py, forgot_password.py, reset_password.py, profile.py
 │   │   ├── _common.py          # shared field-cleaning helpers
-│   │   └── register.py         # ⚠ legacy/unused — replaced by registration_otp/ (see below)
 │   └── admin/                  # everything admin-only
 │       ├── pages.py            # /admin, /admin/users, /admin/approvals, /admin/tickets, /admin/settings
 │       ├── dashboard.py, users.py, approvals.py, tickets.py

@@ -66,6 +66,7 @@
         $('statusText').textContent = statusText;
         $('statusDot').className = 'badge-dot recording';
         $('recIndicator').classList.add('active');
+        if (typeof setConfigLocked === 'function') setConfigLocked(true);   // settings stay fixed until it stops
     }
 
     async function resumeExercise(s) {

@@ -27,7 +27,10 @@
     background: var(--accent-tint); color: var(--medical-green); font-size: 17px;
 }
 .pro-kpi-val { font-size: 26px; font-weight: 700; line-height: 1.1; color: var(--text-primary); font-variant-numeric: tabular-nums; }
-.pro-kpi-label { font-size: 13px; color: var(--text-secondary); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The text column may shrink to the tile, and a long label ("Sessions, last 7 days · 1 patient")
+   wraps onto a second line instead of running past the tile's edge. */
+.pro-kpi > div:last-child { min-width: 0; flex: 1; }
+.pro-kpi-label { font-size: 13px; color: var(--text-secondary); margin-top: 2px; line-height: 1.35; overflow-wrap: anywhere; }
 
 /* Panels */
 .pro-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 20px; align-items: start; }
@@ -119,3 +122,44 @@
     .pro-panel-head, .pro-panel-body { padding-left: 14px; padding-right: 14px; }
     .pro-list li { padding-left: 14px; padding-right: 14px; }
 }
+
+/* Recent sessions: "Match" column only when a session has a baseline to compare with */
+.pro-table.no-match .col-match { display: none; }
+.pro-table .no-baseline { font-size: 12px; }
+
+/* Loading placeholders (skeletons): grey bars with a soft shimmer where the data will appear */
+.pro-skel {
+    display: block; height: 12px; border-radius: 6px; max-width: 100%;
+    background: linear-gradient(90deg, var(--surface-alt) 0%, rgba(20, 20, 18, 0.07) 50%, var(--surface-alt) 100%);
+    background-size: 200% 100%;
+    animation: pro-shimmer 1.2s ease-in-out infinite;
+}
+.pro-skel-num { width: 44px; height: 26px; margin: 2px 0 4px; }
+.pro-skel-sub { height: 10px; margin-top: 7px; }
+.pro-table .num .pro-skel { margin-left: auto; }
+.pro-skel-row:hover td { background: transparent !important; }
+@keyframes pro-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+@media (prefers-reduced-motion: reduce) { .pro-skel { animation: none; } }
+
+/* Phones: table rows become small cards (no sideways scrolling).
+   Name + date, then the exercise, then the numbers with their labels, link on the right. */
+@media (max-width: 600px) {
+    .pro-table.stack thead { display: none; }
+    .pro-table.stack, .pro-table.stack tbody { display: block; width: 100%; }
+    .pro-table.stack tr {
+        display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px;
+        padding: 14px 16px; border-top: var(--border-hairline);
+    }
+    .pro-table.stack tr:first-child { border-top: 0; }
+    .pro-table.stack td { display: block; padding: 0; border: 0; text-align: left; }
+    .pro-table.stack td:nth-child(1), .pro-table.stack td:nth-child(2), .pro-table.stack td.pro-empty { flex-basis: 100%; }
+    .pro-table.stack td.pro-empty { text-align: center; padding: 14px 0; }
+    .pro-table.stack td[data-label]::before {
+        content: attr(data-label); margin-right: 6px;
+        font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--text-light);
+    }
+    .pro-table.stack td.col-action { margin-left: auto; }
+    .pro-table.stack .pro-skel-row td:nth-child(n+3) { flex-basis: auto; }
+}
+/* Empty message inside a list: icon above the centred text, like the table's empty state */
+.pro-list li.pro-empty { display: block; text-align: center; }

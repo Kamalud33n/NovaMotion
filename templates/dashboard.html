@@ -4,8 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Dashboard - {{ app_name }}</title>
-    <link rel="stylesheet" href="/static/style.css?v=2">
-    <link rel="stylesheet" href="/static/pro.css?v=5">
+    <link rel="stylesheet" href="/static/style.css?v=4">
+    <link rel="stylesheet" href="/static/pro.css?v=8">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <script src="/static/chart.umd.min.js"></script>
@@ -44,10 +44,10 @@
                 </div>
 
                 <div class="pro-kpis" id="kpis">
-                    <div class="pro-kpi"><div class="pro-kpi-icon"><i class="fas fa-users"></i></div><div><div class="pro-kpi-val" id="kActive">–</div><div class="pro-kpi-label">Active patients</div></div></div>
-                    <div class="pro-kpi"><div class="pro-kpi-icon"><i class="fas fa-calendar-day"></i></div><div><div class="pro-kpi-val" id="kToday">–</div><div class="pro-kpi-label">Sessions today</div></div></div>
-                    <div class="pro-kpi"><div class="pro-kpi-icon"><i class="fas fa-calendar-week"></i></div><div><div class="pro-kpi-val" id="kWeek">–</div><div class="pro-kpi-label" id="kWeekLabel">Sessions, last 7 days</div></div></div>
-                    <div class="pro-kpi"><div class="pro-kpi-icon"><i class="fas fa-redo"></i></div><div><div class="pro-kpi-val" id="kReps">–</div><div class="pro-kpi-label">Reps, last 7 days</div></div></div>
+                    <div class="pro-kpi"><div class="pro-kpi-icon"><i class="fas fa-users"></i></div><div><div class="pro-kpi-val" id="kActive"><span class="pro-skel pro-skel-num"></span></div><div class="pro-kpi-label">Active patients</div></div></div>
+                    <div class="pro-kpi"><div class="pro-kpi-icon"><i class="fas fa-calendar-day"></i></div><div><div class="pro-kpi-val" id="kToday"><span class="pro-skel pro-skel-num"></span></div><div class="pro-kpi-label">Sessions today</div></div></div>
+                    <div class="pro-kpi"><div class="pro-kpi-icon"><i class="fas fa-calendar-week"></i></div><div><div class="pro-kpi-val" id="kWeek"><span class="pro-skel pro-skel-num"></span></div><div class="pro-kpi-label" id="kWeekLabel">Sessions, last 7 days</div></div></div>
+                    <div class="pro-kpi"><div class="pro-kpi-icon"><i class="fas fa-redo"></i></div><div><div class="pro-kpi-val" id="kReps"><span class="pro-skel pro-skel-num"></span></div><div class="pro-kpi-label">Reps, last 7 days</div></div></div>
                 </div>
 
                 <div class="pro-grid">
@@ -57,12 +57,12 @@
                             <a href="/reports">All reports</a>
                         </div>
                         <div class="pro-table-wrap">
-                            <table class="pro-table">
+                            <table class="pro-table stack" id="recentTable">
                                 <thead><tr>
                                     <th>Patient</th><th>Exercise</th><th class="num">Reps</th>
-                                    <th class="num">Accuracy</th><th class="num">Match</th><th></th>
+                                    <th class="num">Accuracy</th><th class="num col-match" title="How close the movement was to the therapist's baseline">Match</th><th></th>
                                 </tr></thead>
-                                <tbody id="recentBody"><tr><td colspan="6" class="pro-empty">Loading…</td></tr></tbody>
+                                <tbody id="recentBody" aria-busy="true"><tr class="pro-skel-row"><td><span class="pro-skel" style="width:70%"></span><span class="pro-skel pro-skel-sub" style="width:45%"></span></td><td><span class="pro-skel" style="width:80%"></span></td><td class="num"><span class="pro-skel" style="width:28px"></span></td><td class="num"><span class="pro-skel" style="width:36px"></span></td><td class="num col-match"><span class="pro-skel" style="width:36px"></span></td><td class="num"><span class="pro-skel" style="width:52px"></span></td></tr><tr class="pro-skel-row"><td><span class="pro-skel" style="width:70%"></span><span class="pro-skel pro-skel-sub" style="width:45%"></span></td><td><span class="pro-skel" style="width:80%"></span></td><td class="num"><span class="pro-skel" style="width:28px"></span></td><td class="num"><span class="pro-skel" style="width:36px"></span></td><td class="num col-match"><span class="pro-skel" style="width:36px"></span></td><td class="num"><span class="pro-skel" style="width:52px"></span></td></tr><tr class="pro-skel-row"><td><span class="pro-skel" style="width:70%"></span><span class="pro-skel pro-skel-sub" style="width:45%"></span></td><td><span class="pro-skel" style="width:80%"></span></td><td class="num"><span class="pro-skel" style="width:28px"></span></td><td class="num"><span class="pro-skel" style="width:36px"></span></td><td class="num col-match"><span class="pro-skel" style="width:36px"></span></td><td class="num"><span class="pro-skel" style="width:52px"></span></td></tr></tbody>
                             </table>
                         </div>
                     </section>
@@ -72,7 +72,7 @@
                             <h3>Needs attention</h3>
                             <span class="pro-hint">Inactive 7+ days or lower result</span>
                         </div>
-                        <ul class="pro-list" id="attention"><li class="pro-empty">Loading…</li></ul>
+                        <ul class="pro-list" id="attention" aria-busy="true"><li class="pro-skel-row"><div style="flex:1"><span class="pro-skel" style="width:40%"></span><span class="pro-skel pro-skel-sub" style="width:65%"></span></div><span class="pro-skel" style="width:64px;height:22px;border-radius:999px"></span></li><li class="pro-skel-row"><div style="flex:1"><span class="pro-skel" style="width:40%"></span><span class="pro-skel pro-skel-sub" style="width:65%"></span></div><span class="pro-skel" style="width:64px;height:22px;border-radius:999px"></span></li></ul>
                     </section>
                 </div>
 
@@ -112,6 +112,7 @@
             document.getElementById('recentBody').innerHTML =
                 '<tr><td colspan="6" class="pro-empty">Could not load the dashboard. Refresh to try again.</td></tr>';
             document.getElementById('attention').innerHTML = '';
+            ['kActive', 'kToday', 'kWeek', 'kReps'].forEach(id => { document.getElementById(id).textContent = '–'; });
             return;
         }
         document.getElementById('kActive').textContent = o.active_patients;
@@ -133,7 +134,14 @@
             body.innerHTML = '<tr><td colspan="6" class="pro-empty"><i class="fas fa-clipboard-list"></i>No sessions yet. Start one from <a href="/session">Start Session</a>.</td></tr>';
             return;
         }
+        // "Match" compares a session with the therapist's baseline. Hide the column when none of
+        // these sessions has one, and say why it is empty on the rows that have none.
+        document.getElementById('recentTable').classList.toggle('no-match', !rows.some(r => r.match != null));
+        body.removeAttribute('aria-busy');
         body.innerHTML = rows.map(r => {
+            const match = r.match != null ? `${Math.round(r.match)}%`
+                : r.game ? '<span class="muted" title="Games are not compared with a baseline">–</span>'
+                : '<span class="muted no-baseline" title="No baseline recorded for this exercise (Exercises page)">No baseline</span>';
             const reps = r.target_reps ? `${r.reps}<span class="muted"> / ${r.target_reps}</span>` : r.reps;
             const action = r.recorded
                 ? `<a class="pro-link" href="/review?patient=${encodeURIComponent(r.patient_id)}&session=${encodeURIComponent(r.session_id)}">Review <i class="fas fa-chevron-right" style="font-size:10px"></i></a>`
@@ -141,16 +149,17 @@
             return `<tr>
                 <td><span class="strong">${esc(r.patient)}</span><span class="sub">${esc(new Date(r.when).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }))}</span></td>
                 <td>${esc(r.exercise)}${r.game ? ' <span class="pro-pill">Game</span>' : ''}</td>
-                <td class="num">${reps}</td>
-                <td class="num">${pct(r.accuracy)}</td>
-                <td class="num">${pct(r.match)}</td>
-                <td class="num">${action}</td>
+                <td class="num" data-label="Reps">${reps}</td>
+                <td class="num" data-label="Accuracy">${pct(r.accuracy)}</td>
+                <td class="num col-match" data-label="Match">${match}</td>
+                <td class="num col-action">${action}</td>
             </tr>`;
         }).join('');
     }
 
     function renderAttention(items) {
         const ul = document.getElementById('attention');
+        ul.removeAttribute('aria-busy');
         if (!items.length) {
             ul.innerHTML = '<li class="pro-empty"><i class="fas fa-check-circle"></i>Nothing needs attention.</li>';
             return;

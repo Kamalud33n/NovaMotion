@@ -4,11 +4,11 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Session - {{ app_name }}</title>
-    <link rel="stylesheet" href="/static/style.css?v=2">
+    <link rel="stylesheet" href="/static/style.css?v=4">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <script src="/static/chart.umd.min.js"></script>
-    <link rel="stylesheet" href="/static/session.css?v=11">
+    <link rel="stylesheet" href="/static/session.css?v=15">
 </head>
 <body>
 <div class="app-container">
@@ -166,7 +166,13 @@
                 <div class="exercise-section glass-effect">
                     <div class="exercise-header">
                         <h3>Session Configuration</h3>
+                        <!-- Phones only: fold the settings into one summary line -->
+                        <button type="button" class="config-fold-btn" id="configFoldBtn" aria-expanded="true" aria-controls="configBody" onclick="toggleConfigFold()">
+                            <span class="config-summary" id="configSummary"></span>
+                            <i class="fas fa-chevron-up"></i>
+                        </button>
                     </div>
+                    <div class="config-body" id="configBody">
                     <div class="privacy-note" id="privacyNote"></div>
 
                     <div class="form-group">
@@ -281,6 +287,7 @@
                             <input type="number" id="targetSteps" class="form-input" value="30" min="0" max="500" placeholder="0 = no target">
                         </div>
                     </div>
+                    </div><!-- /config-body -->
                 </div>
                 <!-- ══════════════ /SESSION CONFIGURATION ══════════════ -->
 
@@ -432,14 +439,15 @@
 </div>
 
 <script src="/static/games/core.js?v=5" defer></script>
-<script src="/static/games/options.js?v=2" defer></script>
+<script src="/static/games/options.js?v=4" defer></script>
 <script src="/static/games/runner.js?v=18" defer></script>
 <script src="/static/games/balloon.js?v=6" defer></script>
 <script src="/static/session_rating.js?v=1" defer></script>
 <script src="/static/stickfigure.js?v=2" defer></script>
-<script src="/static/session.js?v=25" defer></script>
+<script src="/static/pose_browser.js?v=3" defer></script>
+<script src="/static/session.js?v=31" defer></script>
 <script src="/static/session_extras.js?v=4" defer></script>
-<script src="/static/session_resume.js?v=1" defer></script>
+<script src="/static/session_resume.js?v=2" defer></script>
 
 
 </body>

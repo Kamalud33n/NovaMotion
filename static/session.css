@@ -274,6 +274,30 @@
         .dur-btn:hover  { border-color: var(--medical-green); color: var(--medical-green); }
         .dur-btn.active { background: var(--medical-green); border-color: var(--medical-green); color: #fff; }
 
+        /* ── Game options: level summary + collapsible advanced settings (static/games/options.js) ── */
+        .game-level-custom { cursor: default; }
+        .game-level-summary {
+            font-size: 12px;
+            color: var(--text-secondary);
+            margin-top: 6px;
+        }
+        .game-adv-toggle {
+            background: none;
+            border: none;
+            padding: 4px 0;
+            margin: 2px 0 10px;
+            color: var(--medical-green);
+            font-size: 13px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+        .game-adv-toggle:hover { text-decoration: underline; }
+        .game-adv-box {
+            border-left: 2px solid rgba(29,138,109,0.25);
+            padding-left: 12px;
+            margin-bottom: 8px;
+        }
+
         .custom-dur-wrap {
             display: none;
             align-items: center;
@@ -518,3 +542,123 @@
 .plan-s { font-size: 12px; color: var(--text-secondary, #656b68); margin-top: 2px; min-height: 1em; }
 .plan-s.ok { color: #1D8A6D; font-weight: 600; }
 .plan-s.bad { color: #D9503E; font-weight: 600; }
+
+/* Session running: the configuration is fixed until the session stops (session.js setConfigLocked) */
+.exercise-section.config-locked .exercise-controls,
+.exercise-section.config-locked #modeSelector {
+    opacity: 0.55;
+    pointer-events: none;
+    user-select: none;
+}
+.exercise-section.config-locked .exercise-header h3::after {
+    content: "\f023  Locked during session";
+    font-family: "Font Awesome 6 Free", "Font Awesome 5 Free", sans-serif;
+    font-weight: 900;
+    font-size: 11px;
+    margin-left: 10px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: rgba(148, 163, 184, 0.18);
+    color: var(--text-secondary);
+    vertical-align: middle;
+}
+#sessionPatientSelect:disabled { opacity: 0.6; cursor: not-allowed; }
+
+/* ============================================
+   Match the clinical pages (dashboard, reports, exercises: pro.css)
+   Same card header strip, label style, inputs and number tiles.
+   ============================================ */
+.camera-section, .exercise-section, .analytics-section {
+    --sec-pad: 20px;
+    padding: 0 var(--sec-pad) var(--sec-pad);
+    background: var(--surface);
+    overflow: hidden;
+}
+/* Header strip: title on the left, actions on the right, hairline below (= .pro-panel-head) */
+.camera-header, .exercise-header, .analytics-header {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    margin: 0 calc(-1 * var(--sec-pad)) 18px;
+    padding: 14px var(--sec-pad);
+    min-height: 56px;
+    border-bottom: var(--border-hairline);
+}
+.camera-header h3, .exercise-header h3, .analytics-header h3 {
+    font-size: 15px; font-weight: 600; margin: 0; color: var(--text-primary); letter-spacing: -0.005em;
+}
+
+/* Field labels like the Reports form (= .pro-field label) */
+.session-container .form-group > label {
+    font-size: 11.5px; font-weight: 600; color: var(--text-secondary);
+    text-transform: uppercase; letter-spacing: .04em;
+}
+.session-container .form-input,
+.session-container select.form-input {
+    font-size: 14px; padding: 9px 12px; border-radius: 10px;
+    border: var(--border-hairline); background: var(--surface);
+}
+.session-container .form-input:focus {
+    border-color: var(--medical-green);
+    box-shadow: 0 0 0 3px var(--accent-tint);
+    outline: none;
+}
+
+/* Live numbers like the dashboard KPI tiles */
+.analytics-card {
+    background: var(--surface);
+    border: var(--border-hairline);
+    border-radius: 12px;
+}
+.analytics-label {
+    font-size: 11.5px; font-weight: 600; color: var(--text-light);
+    text-transform: uppercase; letter-spacing: .04em;
+}
+.analytics-value { font-size: 24px; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
+
+@media (max-width: 600px) {
+    .camera-section, .exercise-section, .analytics-section { --sec-pad: 16px; }
+}
+/* Same gap after "Session Type" as between the fields below it */
+.exercise-section > .form-group { margin-bottom: 16px; }
+
+/* ============================================
+   Phones and small tablets
+   ============================================ */
+.config-fold-btn { display: none; }
+
+@media (max-width: 768px) {
+    /* Settings card folds into one summary line (session.js setConfigFolded) */
+    .config-fold-btn {
+        display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 70%;
+        margin-left: auto; padding: 6px 10px; border-radius: 999px;
+        border: var(--border-hairline); background: var(--surface-alt);
+        font: inherit; font-size: 12.5px; color: var(--text-secondary); cursor: pointer;
+    }
+    .config-fold-btn i { transition: transform .2s ease; font-size: 11px; }
+    .config-summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .config-summary:empty { display: none; }
+    .exercise-section.folded .config-fold-btn i { transform: rotate(180deg); }
+    .exercise-section.folded .config-body { display: none; }
+    .exercise-section.folded { padding-bottom: 0; }
+    .exercise-section.folded .exercise-header { margin-bottom: 0; border-bottom: 0; }
+    /* The lock is not clickable, but the fold button must stay usable during a session */
+    .exercise-section.config-locked .config-fold-btn { pointer-events: auto; }
+    .exercise-section.config-locked.folded .exercise-header h3::after { display: none; }
+}
+
+@media (max-width: 600px) {
+    /* Top bar: patient picker on its own full-width row, badges + sign-out below it */
+    .top-bar-right { flex-wrap: wrap; width: 100%; }
+    .top-bar-right .patient-selector { flex: 1 1 100%; }
+    .top-bar-right .patient-selector .glass-select { width: 100%; }
+    .top-bar-right .logout-btn { margin-left: auto; }
+
+    /* Camera buttons: Video/Avatar on top, then Start/Stop and Camera side by side, same width */
+    .camera-controls { width: 100%; gap: 8px; }
+    .camera-controls .view-toggle { flex: 1 1 100%; }
+    .camera-controls > .btn-primary,
+    .camera-controls > .btn-danger,
+    .camera-controls > .btn-secondary {
+        flex: 1 1 0; justify-content: center; display: inline-flex; align-items: center; gap: 8px;
+        padding-left: 12px; padding-right: 12px;
+    }
+}

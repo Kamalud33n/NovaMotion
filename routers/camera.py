@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisco
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse, JSONResponse
 
-from services import mjpeg_camera, game_state
+from services import browser_keypoints, mjpeg_camera, game_state
 from services.auth.deps import CurrentUser, get_optional_user, require_clinical
 from services.auth.roles import CLINICAL_ROLES
 from services.keypoints import lifecycle
@@ -33,6 +33,7 @@ def user_ctx(user=Depends(require_clinical)) -> UserContext:
 ws_router = APIRouter()
 
 _MAX_WS_FRAME_BYTES = 2 * 1024 * 1024  # a 640x480 JPEG is ~30-80 KB; 2 MB is a generous cap
+_MAX_WS_KEYPOINT_CHARS = 64 * 1024     # one keypoint message is ~3 KB
 
 
 @ws_router.websocket("/ws/camera")
@@ -43,8 +44,10 @@ async def camera_ws(websocket: WebSocket):
     annotated JPEG (skeleton drawn) back. Joint angles / reps / game state
     are still read by the page from /api/pose_data and /api/game/status.
 
-    Protocol: client sends binary JPEG frames (at most 2 unanswered at a time, so
-    latency never builds up). Per frame the server sends one JSON text message:
+    Protocol: client sends either binary JPEG frames (server runs MediaPipe) or JSON
+    text keypoint messages (the browser ran MediaPipe itself, see
+    services/browser_keypoints.py), at most 2 unanswered at a time, so latency never
+    builds up. A keypoint message always gets the overlay reply. Per frame the server sends one JSON text message:
     {"type": "game", "status": {...}} in game mode, {"type": "pose", "data": {...}}
     in exercise mode, then the reply itself. With ?overlay=1 the reply is a small
     {"type": "draw", "l": lines, "d": dots} JSON (the browser draws the skeleton over
@@ -69,17 +72,37 @@ async def camera_ws(websocket: WebSocket):
     ctx.remote_connected()
     try:
         while True:
-            data = await websocket.receive_bytes()
-            if len(data) > _MAX_WS_FRAME_BYTES:
-                await websocket.send_text('{"error":"frame too large"}')
-                continue
-            frame = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
-            if frame is None:
-                await websocket.send_text('{"error":"bad frame"}')
+            message = await websocket.receive()
+            if message["type"] == "websocket.disconnect":
+                raise WebSocketDisconnect(message.get("code", 1000))
+            text, data = message.get("text"), message.get("bytes")
+            if text is not None:
+                # Browser-side detection: the page ran the pose model itself and sent
+                # only the keypoints (services/browser_keypoints.py). No image here.
+                if len(text) > _MAX_WS_KEYPOINT_CHARS:
+                    await websocket.send_text('{"error":"keypoints too large"}')
+                    continue
+                try:
+                    kp = browser_keypoints.parse(text)
+                except ValueError as e:
+                    await websocket.send_text(json.dumps({"error": f"bad keypoints: {e}"}))
+                    continue
+                work, args = mjpeg_camera.process_keypoints, (ctx, kp)
+            elif data is not None:
+                # Server-side detection: a JPEG frame (fallback / hand exercises).
+                if len(data) > _MAX_WS_FRAME_BYTES:
+                    await websocket.send_text('{"error":"frame too large"}')
+                    continue
+                frame = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+                if frame is None:
+                    await websocket.send_text('{"error":"bad frame"}')
+                    continue
+                work, args = mjpeg_camera.process_frame, (ctx, frame, overlay)
+            else:
                 continue
             try:
-                # MediaPipe is CPU-heavy: keep it off the asyncio event loop.
-                jpg = await run_in_threadpool(mjpeg_camera.process_frame, ctx, frame, overlay)
+                # MediaPipe / metrics are CPU work: keep them off the asyncio event loop.
+                jpg = await run_in_threadpool(work, *args)
             except Exception as e:  # never kill the socket over one bad frame
                 print(f"WS camera: processing failed: {e}")
                 await websocket.send_text('{"error":"processing failed"}')
@@ -87,6 +110,9 @@ async def camera_ws(websocket: WebSocket):
             if jpg is None:
                 await websocket.send_text('{"error":"encode failed"}')
                 continue
+            if ctx.browser_tracker_reset:        # focus lock wants the browser's tracker restarted
+                ctx.browser_tracker_reset = False
+                await websocket.send_text('{"type":"tracker_reset"}')
             # Game mode: push the live game status over this same socket, right before the
             # frame. The page used to poll /api/game/status over HTTP (a separate request +
             # DB lookup for every poll), which is what made the game lag on the deployed
@@ -108,7 +134,7 @@ async def camera_ws(websocket: WebSocket):
                         json.dumps({"type": "pose", "data": ctx.pose_data}, default=float))
                 except Exception as e:
                     print(f"WS camera: pose data failed: {e}")
-            if overlay:
+            if isinstance(jpg, dict):          # overlay reply (always for keypoints)
                 draw = {"type": "draw", "l": jpg["l"], "d": jpg["d"]}
                 if jpg.get("p"):                  # all 33 points for the stick figure
                     draw["p"] = jpg["p"]

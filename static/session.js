@@ -84,8 +84,77 @@ async function loadPatients() {
     } catch(e) { console.error(e); }
 }
 
+// While a session runs its configuration is fixed: exercise, side, duration, targets,
+// game and game options, session type and patient cannot change until it stops (a side
+// or exercise switch mid-session would mix two configurations in one recording).
+// Only controls this function disabled are re-enabled, so a button that is disabled
+// for its own reason (e.g. a busy baseline action) stays disabled.
+const CONFIG_LOCK_SCOPES = ['.exercise-section', '#sessionPatientSelect'];
+
+function setConfigLocked(locked) {
+    const section = document.querySelector('.exercise-section');
+    if (section) {
+        section.classList.toggle('config-locked', locked);
+        section.title = locked ? 'Stop the session to change the settings' : '';
+    }
+    if (PHONE_QUERY.matches) setConfigFolded(locked);
+    CONFIG_LOCK_SCOPES.forEach(sel => {
+        const root = document.querySelector(sel);
+        if (!root) return;
+        const els = root.matches('input, select, button, textarea') ? [root] : root.querySelectorAll('input, select, button, textarea');
+        els.forEach(el => {
+            if (el.id === 'configFoldBtn') return;   // folding the card stays possible during a session
+            if (locked) {
+                if (!el.disabled) { el.disabled = true; el.dataset.configLocked = '1'; }
+            } else if (el.dataset.configLocked) {
+                el.disabled = false;
+                delete el.dataset.configLocked;
+            }
+        });
+    });
+}
+
+// Phones: the settings card can fold into one summary line ("Squat · Both · 2 min") so the
+// camera and live numbers stay in view. It folds by itself when a session starts on a
+// phone and opens again when the session stops.
+const PHONE_QUERY = window.matchMedia('(max-width: 768px)');
+
+function configSummaryText() {
+    const fmt = s => s > 0 ? (s % 60 ? `${Math.round(s / 6) / 10} min` : `${s / 60} min`) : 'No limit';
+    if (sessionMode === 'game') {
+        const g = document.getElementById('gameType');
+        const name = g && g.selectedIndex >= 0 ? g.options[g.selectedIndex].text : 'Game';
+        return `${name} · ${fmt(gameDurationTotal)}`;
+    }
+    const ex = document.getElementById('exerciseType')?.value || 'Exercise';
+    const side = { both: 'Both', left: 'Left', right: 'Right' }[selectedSide] || selectedSide;
+    const sideGroup = document.getElementById('sideGroup');
+    const showSide = sideGroup && sideGroup.style.display !== 'none';
+    return [ex, showSide ? side : null, fmt(countdownTotal)].filter(Boolean).join(' · ');
+}
+
+function setConfigFolded(folded) {
+    const section = document.querySelector('.exercise-section');
+    const btn = document.getElementById('configFoldBtn');
+    if (!section || !btn) return;
+    section.classList.toggle('folded', folded);
+    btn.setAttribute('aria-expanded', String(!folded));
+    btn.title = folded ? 'Show the settings' : 'Hide the settings';
+    document.getElementById('configSummary').textContent = folded ? configSummaryText() : '';
+}
+
+function toggleConfigFold() {
+    const section = document.querySelector('.exercise-section');
+    setConfigFolded(!section.classList.contains('folded'));
+}
+
+function configLockedToast() {
+    showToast('Stop the session to change the settings', 'error');
+}
+
 // Duration selector
 function selectDuration(btn, sec) {
+    if (sessionActive) { configLockedToast(); return; }
     document.querySelectorAll('#durationSelector .dur-btn').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
     const wrap = document.getElementById('customDurWrap');
@@ -100,6 +169,7 @@ function selectDuration(btn, sec) {
 
 // Side selector (left / right / both)
 function selectSide(btn, side) {
+    if (sessionActive) { configLockedToast(); return; }
     document.querySelectorAll('#sideSelector .dur-btn').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
     selectedSide = side;
@@ -146,6 +216,25 @@ const SK_MAX_OFFSET   = 0.15;   // max predicted shift per coordinate (fraction 
 const SK_VEL_DEADZONE = 0.08;   // units/s below which we do not extrapolate (kills jitter)
 const SK_SNAP_DIST    = 0.30;   // a joint jumping further than this = different skeleton, no blending
 const SK_VIEW_TAU_S   = 0.035;  // on-screen easing between render frames
+// Browser-side detection (static/pose_browser.js): the clinic PC runs the pose / hand model and
+// only the keypoints go to the server. Falls back to sending frames (server-side detection) when
+// a model cannot load here, or when this PC turns out too slow to run it.
+const BP_MAX_W = 480;             // width of the mirrored frame given to the in-browser pose model
+const BP_HAND_MAX_W = 640;        // hand model: small joints need the pixels (same as CAM_MAX_W)
+const BP_MIN_INTERVAL_MS = 80;    // ~12 keypoint frames/s, measured from capture start: the rate server mode
+                                  // ran at (games / rep counting are tuned for it), ~0.1-0.2 Mbps upload
+const BP_HAND_MIN_INTERVAL_MS = 100;   // hand model is ~2x heavier than the pose model: ~10 frames/s, plenty
+                                       // for a grip (about one open/close per second)
+// Speed check: the model time per frame must leave room for the frame rate above.
+const BP_PROBE_SKIP = 3;          // first frames after a model starts are slower (GPU warm-up), not counted
+const BP_PROBE_FRAMES = 20;       // ~2 s of frames measured right after the model starts
+const BP_RUN_WINDOW = 50;         // ~5 s of frames for the running average during the session
+// [start-up limit, running limit] in ms per frame; above -> server mode for the rest of the camera run
+const BP_LIMITS = { pose: [70, 100], hands: [110, 140] };
+let camPoseMode = 'off';          // 'loading' | 'browser' (keypoints only) | 'server' (JPEG frames)
+let bpSpeed = null;               // {kind, skip, probe: [ms], run: [ms]} for the model in use
+let bpSlowPc = false;             // this PC was too slow once: later camera starts go straight to server mode
+let bpHandsLoading = false;
 // Labels of built-in laptop cameras; anything else is treated as an external USB webcam.
 const INTERNAL_CAM_RE = /integrated|built-?in|internal|facetime|laptop|front/i;
 
@@ -216,6 +305,20 @@ function camSendFrame() {
         camSendTimer = setTimeout(camSendFrame, 30);
         return;
     }
+    if (camPoseMode === 'loading') {                 // model still loading: send nothing yet
+        camSendTimer = setTimeout(camSendFrame, 100);
+        return;
+    }
+    const kind = camKeypointKind();
+    if (kind === 'hands' && !NMBrowserPose.handsReady()) {   // hand model loads the first time it is needed
+        camLoadHands();
+        camSendTimer = setTimeout(camSendFrame, 100);
+        return;
+    }
+    if (kind) {
+        camSendKeypoints(kind);
+        return;
+    }
     // Game mode uses smaller, lighter frames: on the deployed site the upload + server
     // decode is what limits the frame rate.
     const gameMode = sessionMode === 'game';
@@ -244,6 +347,107 @@ function camSendFrame() {
             camScheduleNext();   // encoder gave nothing (tab hidden / busy): retry instead of stalling for good
         }
     }, 'image/jpeg', quality);
+}
+
+// Which keypoints this frame sends in browser mode ('pose' / 'hands'), or null = send the frame.
+// Games always use the body pose, whatever exercise is picked in the exercise panel.
+function camKeypointKind() {
+    if (camPoseMode !== 'browser' || !window.NMBrowserPose) return null;
+    return sessionMode !== 'game' && isFingerExercise() ? 'hands' : 'pose';
+}
+
+function camLoadHands() {
+    if (bpHandsLoading) return;
+    bpHandsLoading = true;
+    setPoseMode('browser', 'Loading hand model…');
+    NMBrowserPose.loadHands().then(ok => {
+        bpHandsLoading = false;
+        if (camPoseMode !== 'browser') return;
+        if (ok) setPoseMode('browser');
+        else camUseServer('Hand tracking could not start on this PC. Using server mode.');
+    });
+}
+
+// Browser mode: run the model on this PC and send only the keypoints (1-2 KB JSON).
+function camSendKeypoints(kind) {
+    const maxW = kind === 'hands' ? BP_HAND_MAX_W : BP_MAX_W;
+    const w = Math.min(maxW, camVideo.videoWidth);
+    const h = Math.round(w * camVideo.videoHeight / camVideo.videoWidth);
+    const capturedAt = performance.now();
+    let msg;
+    try {
+        msg = kind === 'hands' ? NMBrowserPose.detectHands(camVideo, w, h) : NMBrowserPose.detect(camVideo, w, h);
+    } catch (e) {
+        console.error('browser detection failed, sending frames to the server instead:', e);
+        camUseServer(null);
+        camScheduleNext();
+        return;
+    }
+    if (!camCheckSpeed(kind, performance.now() - capturedAt)) {   // too slow here: this frame goes as a JPEG
+        camScheduleNext();
+        return;
+    }
+    camLastSend = capturedAt;         // the interval includes the model's own time
+    camSentAt.push(capturedAt);
+    camInFlight++;
+    camArmWatchdog();
+    camWs.send(JSON.stringify(msg));
+    if (camInFlight < CAM_MAX_INFLIGHT) camScheduleNext();
+}
+
+// Speed check of the model in use. Returns false when this PC is too slow for it (and switches
+// the camera run to server mode): measured over the first ~2 s after the model starts, then as a
+// running ~5 s average. Once switched, it stays in server mode (no flipping back and forth).
+function camCheckSpeed(kind, ms) {
+    if (!bpSpeed || bpSpeed.kind !== kind) bpSpeed = { kind, skip: BP_PROBE_SKIP, probe: [], run: [] };
+    const sp = bpSpeed;
+    // A hidden tab (doctor switched tabs / minimised) is throttled by the browser: its timings say
+    // nothing about this PC. Not counted, and the first frames after it comes back are skipped too.
+    if (document.hidden) { sp.skip = BP_PROBE_SKIP; return true; }
+    if (sp.skip > 0) { sp.skip--; return true; }
+    const avg = a => a.reduce((x, y) => x + y, 0) / a.length;
+    if (sp.probe.length < BP_PROBE_FRAMES) {
+        sp.probe.push(ms);
+        if (sp.probe.length === BP_PROBE_FRAMES) {
+            const a = avg(sp.probe);
+            console.info(`[pose] ${kind} model speed: ${a.toFixed(1)} ms per frame (limit ${BP_LIMITS[kind][0]} ms)`);
+            if (a > BP_LIMITS[kind][0]) return camTooSlow(kind, a);
+        }
+        return true;
+    }
+    sp.run.push(ms);
+    if (sp.run.length > BP_RUN_WINDOW) sp.run.shift();
+    if (sp.run.length === BP_RUN_WINDOW) {
+        const a = avg(sp.run);
+        if (a > BP_LIMITS[kind][1]) return camTooSlow(kind, a);
+    }
+    return true;
+}
+
+function camTooSlow(kind, avgMs) {
+    console.warn(`[pose] ${kind} model too slow on this PC (${avgMs.toFixed(1)} ms per frame): switching to server mode`);
+    bpSlowPc = true;
+    camUseServer('This PC is too slow for on-device tracking. Using server mode.');
+    return false;
+}
+
+function camUseServer(message) {
+    setPoseMode('server', bpSlowPc ? 'Server mode (slow PC)' : null);
+    if (message) showToast(message, 'warning', 5000);
+}
+
+// Where the model runs, shown next to the camera status. In server mode the camera frames go
+// to the server, so the doctor can always see whether the video leaves this PC.
+function setPoseMode(mode, label) {
+    camPoseMode = mode;
+    if (mode !== 'browser') bpSpeed = null;
+    const el = document.getElementById('cameraStatusText');
+    if (!el || !cameraActive) return;
+    el.textContent = 'Connected · ' + (label || (mode === 'browser' ? 'On-device'
+                                       : mode === 'server' ? 'Server mode'
+                                       : mode === 'loading' ? 'Loading model…' : '')).trim();
+    el.title = mode === 'server' ? 'Camera frames are sent to the server for tracking'
+             : mode === 'browser' ? 'Tracking runs on this PC; only joint positions are sent' : '';
 }
 
 // If a frame or its reply is lost (proxy hiccup, slow server), nothing would ever trigger
@@ -295,7 +499,9 @@ function countFrameForFps() {
 // Send the next frame only after the previous annotated one came back (no lag build-up).
 function camScheduleNext() {
     if (camSendTimer || camEncoding) return;
-    const wait = Math.max(0, CAM_MIN_INTERVAL_MS - (performance.now() - camLastSend));
+    const kind = camKeypointKind();
+    const minGap = kind === 'hands' ? BP_HAND_MIN_INTERVAL_MS : kind ? BP_MIN_INTERVAL_MS : CAM_MIN_INTERVAL_MS;
+    const wait = Math.max(0, minGap - (performance.now() - camLastSend));
     camSendTimer = setTimeout(camSendFrame, wait);
 }
 
@@ -626,6 +832,7 @@ function camCleanup() {
     if (camSendTimer) { clearTimeout(camSendTimer); camSendTimer = null; }
     if (camWatchdog) { clearTimeout(camWatchdog); camWatchdog = null; }
     camInFlight = 0;
+    camPoseMode = 'off';
     if (camWs) {
         camWs.onopen = camWs.onmessage = camWs.onerror = camWs.onclose = null;
         try { camWs.close(); } catch (e) {}
@@ -657,6 +864,17 @@ async function startCamera() {
     camCanvas = document.createElement('canvas');
     camCtx = camCanvas.getContext('2d');
 
+    // Load the in-browser pose model while the socket connects; no frame is sent until it
+    // is ready (or has failed), so in browser mode the video never leaves this PC.
+    bpSpeed = null;
+    bpHandsLoading = false;
+    camPoseMode = window.NMBrowserPose && !bpSlowPc ? 'loading' : 'server';
+    if (camPoseMode === 'loading') {
+        NMBrowserPose.load().then(ok => {
+            if (camPoseMode === 'loading') setPoseMode(ok ? 'browser' : 'server');
+        });
+    }
+
     const wsProto = location.protocol === 'https:' ? 'wss' : 'ws';
     const ws = new WebSocket(`${wsProto}://${location.host}/ws/camera?overlay=1`);
     camWs = ws;
@@ -675,6 +893,10 @@ async function startCamera() {
                 lastPoseWsAt = performance.now();
                 applyPoseMessage(msg.data);
                 return;
+            }
+            if (msg && msg.type === 'tracker_reset') {   // focus lock: drop the tracked person (browser mode)
+                if (window.NMBrowserPose) NMBrowserPose.resetTracker();
+                return;                              // not a frame reply
             }
             if (msg && msg.type === 'draw') {        // skeleton for one frame = the reply to that frame
                 camSkelUpdate(msg, camSentAt.length ? camSentAt[0] : performance.now());
@@ -699,7 +921,7 @@ async function startCamera() {
         img.style.display = 'block';
         if (!camRaf) camRaf = requestAnimationFrame(camRenderLoop);
         document.getElementById('cameraPlaceholder').style.display = 'none';
-        document.getElementById('cameraStatusText').textContent    = 'Connected';
+        setPoseMode(camPoseMode, bpSlowPc && camPoseMode === 'server' ? 'Server mode (slow PC)' : null);
         document.getElementById('cameraStatus').classList.add('active');
         document.getElementById('poseBadges').style.display        = sessionMode === 'game' ? 'none' : 'flex';
         document.getElementById('statusText').textContent          = 'Connected';
@@ -1259,6 +1481,7 @@ function startSession() {
     }
 
     sessionActive    = true;
+    setConfigLocked(true);
     sessionStartTime = Date.now();
     countdownLeft    = countdownTotal;
     elapsedSec       = 0;
@@ -1376,6 +1599,7 @@ function stopSession(reason) {
     if (!sessionActive) return;
     sessionEndedBy = reason === 'time' ? 'time' : 'manual';
     sessionActive = false;
+    setConfigLocked(false);
     repsSyncReady = false;
 
     clearInterval(countdownTimer);
@@ -1964,6 +2188,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
 // Duration selector for game mode (mirrors selectDuration())
 function selectGameDuration(btn, sec) {
+    if (sessionActive) { configLockedToast(); return; }
     document.querySelectorAll('#gameDurationSelector .dur-btn').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
     gameDurationTotal = sec; // 0 = no time limit
@@ -2022,6 +2247,7 @@ async function startGameSession() {
     }
 
     sessionActive     = true;
+    setConfigLocked(true);
     sessionStartTime  = Date.now();
     elapsedSec        = 0;
     gameFinishHandled = false; gameTargetToastShown = false;
@@ -2163,6 +2389,7 @@ async function stopGameSession() {
 // Common finish path: stop polling, fetch server-tracked summary, save + show result
 async function finishGameSession(reason) {
     sessionActive = false;
+    setConfigLocked(false);
     window.NMResume?.clear();
     clearInterval(gamePollInterval);
     gamePollInterval = null;

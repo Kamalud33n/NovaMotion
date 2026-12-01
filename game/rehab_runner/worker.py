@@ -140,22 +140,41 @@ RUNNER_CHOICES = dict(
 )
 RUNNER_DEFAULTS = dict(obstacles="both", spacing="normal", knee_lift="medium", step_size="medium")
 
+# One-click levels for the therapist. Each level only fills in the four detailed options above
+# (still shown under "Advanced settings"), so sessions, reports and recordings keep exactly the
+# same option values as before. Changing a detailed option by hand turns the level into "custom".
+RUNNER_LEVELS = [
+    ("easy",   "Easy",   dict(obstacles="side", spacing="wide",   knee_lift="low",    step_size="small")),
+    ("medium", "Medium", dict(RUNNER_DEFAULTS)),
+    ("hard",   "Hard",   dict(obstacles="both", spacing="normal", knee_lift="high",   step_size="large")),
+]
+RUNNER_DEFAULT_LEVEL = "medium"
+
+
+def _choice_field(key: str, label: str) -> dict:
+    return dict(key=key, label=label, type="choice", group="advanced",
+                default=RUNNER_DEFAULTS[key],
+                options=[dict(value=v, label=l) for v, l in RUNNER_CHOICES[key]])
+
 
 def runner_config_schema() -> list:
     return [
-        dict(key="obstacles", label="Obstacles", type="choice", group="main",
-             default=RUNNER_DEFAULTS["obstacles"],
-             options=[dict(value=v, label=l) for v, l in RUNNER_CHOICES["obstacles"]]),
-        dict(key="spacing", label="Obstacle spacing", type="choice", group="main",
-             default=RUNNER_DEFAULTS["spacing"],
-             options=[dict(value=v, label=l) for v, l in RUNNER_CHOICES["spacing"]]),
-        dict(key="knee_lift", label="Knee-lift line", type="choice", group="main",
-             default=RUNNER_DEFAULTS["knee_lift"],
-             options=[dict(value=v, label=l) for v, l in RUNNER_CHOICES["knee_lift"]]),
-        dict(key="step_size", label="Side-step size", type="choice", group="main",
-             default=RUNNER_DEFAULTS["step_size"],
-             options=[dict(value=v, label=l) for v, l in RUNNER_CHOICES["step_size"]]),
+        dict(key="level", label="Level", type="preset", group="main",
+             default=RUNNER_DEFAULT_LEVEL,
+             options=[dict(value=v, label=l, values=vals) for v, l, vals in RUNNER_LEVELS]),
+        _choice_field("obstacles", "Obstacles"),
+        _choice_field("spacing", "Obstacle spacing"),
+        _choice_field("knee_lift", "Knee-lift line"),
+        _choice_field("step_size", "Side-step size"),
     ]
+
+
+def runner_level(options: dict) -> str:
+    """The level whose values match these options exactly, else "custom"."""
+    for v, _, vals in RUNNER_LEVELS:
+        if all(options.get(k) == vals[k] for k in RUNNER_CHOICES):
+            return v
+    return "custom"
 
 
 class RehabRunnerEngine:
@@ -177,13 +196,14 @@ class RehabRunnerEngine:
         for key, choices in RUNNER_CHOICES.items():
             v = (cfg or {}).get(key)
             out[key] = v if v in {c for c, _ in choices} else RUNNER_DEFAULTS[key]
+        out["level"] = runner_level(out)   # for the session record / report only
         with self.lock:
             self.options = out
             self.lat_range = STEP_SIZES[out["step_size"]]
 
     def __init__(self):
         self.lock = threading.Lock()
-        self.options = dict(RUNNER_DEFAULTS)
+        self.options = dict(RUNNER_DEFAULTS, level=RUNNER_DEFAULT_LEVEL)
         self.lat_range = LATERAL_RANGE
 
         self.events = deque(maxlen=600)

@@ -244,6 +244,18 @@ class KeypointRecorder:
             if self._buf is not None and len(self._events) < self._cfg.max_events:
                 self._events.append({"t": round(float(ts), 3), "type": kind, **data})
 
+    def note_pose_source(self, source: str) -> None:
+        """Remember where the pose model ran for this recording ("browser" / "server").
+        Both appear if the session switched mid-way."""
+        if self._buf is None:
+            return
+        with self._lock:
+            if self._buf is None:
+                return
+            sources = self._meta.setdefault("capture", {}).setdefault("pose_sources", [])
+            if source not in sources:
+                sources.append(source)
+
     def stop(self, reason: str = "stopped") -> Optional[Dict[str, Any]]:
         """Finish and write the recording. Returns file info, or None when there
         was nothing worth keeping (too few frames) or no recording was active."""

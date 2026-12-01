@@ -636,7 +636,7 @@ def _focus_key(ctx: UserContext):
     return ("exercise", ctx.metrics.get_exercise_state()[0])
 
 
-def _focus_filter(ctx: UserContext, results, frame_shape):
+def _focus_filter(ctx: UserContext, results, frame_shape, reset_tracker=None):
     key = _focus_key(ctx)
     if ctx.focus_key != key:
         ctx.focus_key = key
@@ -645,9 +645,68 @@ def _focus_filter(ctx: UserContext, results, frame_shape):
     landmarks = results.pose_landmarks.landmark if results and results.pose_landmarks else None
     decision = ctx.focus.update(landmarks, frame_shape, time.time())
     if decision.reset_tracker:
-        ctx.reset_pose_tracker()
+        (reset_tracker or ctx.reset_pose_tracker)()
     ctx.pose_data["focus"] = decision.state
     return results if decision.accept else None
+
+
+class _ImageInput:
+    """A camera frame: MediaPipe runs here, on the server, on the mirrored frame."""
+    browser = False
+
+    def __init__(self, ctx: UserContext, frame):
+        self.ctx = ctx
+        self.frame = cv2.flip(frame, 1)  # mirror, like the reference app
+        self.shape = self.frame.shape
+        self._rgb = None
+
+    def _rgb_frame(self):
+        if self._rgb is None:
+            self._rgb = cv2.cvtColor(self.frame, cv2.COLOR_BGR2RGB)
+            self._rgb.flags.writeable = False
+        return self._rgb
+
+    def pose(self):
+        try:
+            model = self.ctx.pose
+            return model.process(self._rgb_frame()) if model is not None else None
+        except Exception as e:
+            print(f"MJPEG: MediaPipe processing failed: {e}")
+            return None
+
+    def hands(self):
+        try:
+            model = self.ctx.hands
+            return model.process(self._rgb_frame()) if model is not None else None
+        except Exception as e:
+            print(f"MJPEG: MediaPipe Hands processing failed: {e}")
+            return None
+
+    def reset_tracker(self):
+        self.ctx.reset_pose_tracker()
+
+
+class _KeypointInput:
+    """Pose keypoints the clinic PC's browser already detected (services/browser_keypoints.py).
+    No image reaches the server, so there is nothing to run or draw on here."""
+    browser = True
+    frame = None
+
+    def __init__(self, ctx: UserContext, kp):
+        self.ctx = ctx
+        self.shape = kp.shape
+        self._results = kp.results
+        self._hands = kp.hands
+
+    def pose(self):
+        return self._results
+
+    def hands(self):
+        return self._hands   # None when the browser sent a body frame
+
+    def reset_tracker(self):
+        # The tracker lives in the browser: ask it to drop the person it is following.
+        self.ctx.browser_tracker_reset = True
 
 
 def process_frame(ctx: UserContext, frame, overlay: bool = False):
@@ -660,34 +719,33 @@ def process_frame(ctx: UserContext, frame, overlay: bool = False):
     SAME user are processed one at a time (their trackers are stateful)."""
     with ctx.process_lock:
         ctx.touch()
-        return _process_frame_locked(ctx, frame, overlay)
+        return _process_locked(ctx, _ImageInput(ctx, frame), overlay)
 
 
-def _process_frame_locked(ctx: UserContext, frame, overlay: bool = False):
+def process_keypoints(ctx: UserContext, kp):
+    """Same pipeline for a frame whose pose the browser detected itself (only keypoints
+    were uploaded). Always answers with overlay items (skeleton points, no image)."""
+    with ctx.process_lock:
+        ctx.touch()
+        return _process_locked(ctx, _KeypointInput(ctx, kp), True)
+
+
+def _process_locked(ctx: UserContext, src, overlay: bool = False):
     items = {"l": [], "d": []}
     m = ctx.metrics
     g = ctx.game
-    frame = cv2.flip(frame, 1)  # mirror, like the reference app
-    set_frame_size(frame.shape[1], frame.shape[0])
+    frame = src.frame
+    frame_shape = src.shape
+    set_frame_size(frame_shape[1], frame_shape[0])
+    if ctx.recorder.active:
+        ctx.recorder.note_pose_source("browser" if src.browser else "server")
 
     # ── Game mode: session page is on the "Game" section, not
     # "Exercise" — skip the exercise-specific rep/ROM/stability path
     # entirely and hand the frame to the currently selected game's
     # engine instead (services/game_state.py -> game/registry.py).
     if g.get_mode() == "game":
-        game_results = None
-        try:
-            rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-            rgb.flags.writeable = False
-            _pose = ctx.pose
-            if _pose is not None:
-                game_results = _pose.process(rgb)
-            rgb.flags.writeable = True
-        except Exception as e:
-            print(f"MJPEG: MediaPipe processing failed (game mode): {e}")
-            game_results = None
-
-        game_results = _focus_filter(ctx, game_results, frame.shape)
+        game_results = _focus_filter(ctx, src.pose(), frame_shape, src.reset_tracker)
         game_person_found = bool(game_results and game_results.pose_landmarks)
         now = time.time()
 
@@ -695,7 +753,7 @@ def _process_frame_locked(ctx: UserContext, frame, overlay: bool = False):
             if overlay:
                 _items_pose_full(items, game_results.pose_landmarks.landmark)
                 _items_pose_points(items, ctx, game_results.pose_landmarks.landmark,
-                                   game_results.pose_world_landmarks, frame.shape)
+                                   game_results.pose_world_landmarks, frame_shape)
             else:
                 _draw_stick_figure(frame, ctx, game_results.pose_landmarks.landmark,
                                    game_results.pose_world_landmarks)
@@ -703,10 +761,10 @@ def _process_frame_locked(ctx: UserContext, frame, overlay: bool = False):
                 game_results.pose_landmarks.landmark,
                 game_results.pose_world_landmarks,
                 now,
-                frame.shape,
+                frame_shape,
             )
         else:
-            g.process_frame(None, None, now, frame.shape)
+            g.process_frame(None, None, now, frame_shape)
 
         ctx.pose_data["detected"] = game_person_found
         ctx.pose_data["ts"] = datetime.datetime.now().isoformat()
@@ -718,7 +776,7 @@ def _process_frame_locked(ctx: UserContext, frame, overlay: bool = False):
             pose=game_results.pose_landmarks.landmark if game_person_found else None,
             world=(game_results.pose_world_landmarks.landmark
                    if game_person_found and game_results.pose_world_landmarks else None),
-            detected=game_person_found, shape=frame.shape,
+            detected=game_person_found, shape=frame_shape,
         )
         return _finish(frame, overlay, items)
 
@@ -737,17 +795,7 @@ def _process_frame_locked(ctx: UserContext, frame, overlay: bool = False):
 
     if hand_mode:
         # ── Hand Grip / Finger Flexion path: MediaPipe Hands ──────
-        hand_results = None
-        try:
-            rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-            rgb.flags.writeable = False
-            _hands = ctx.hands
-            if _hands is not None:
-                hand_results = _hands.process(rgb)
-            rgb.flags.writeable = True
-        except Exception as e:
-            print(f"MJPEG: MediaPipe Hands processing failed: {e}")
-            hand_results = None
+        hand_results = src.hands()
 
         # Only the hand(s) matching the Left/Right/Both selector are
         # drawn and measured - the other hand is ignored completely.
@@ -794,24 +842,12 @@ def _process_frame_locked(ctx: UserContext, frame, overlay: bool = False):
         _record_frame(
             ctx, time.time(),
             hands=_hands_by_label(hand_results, selected_hands) if hand_found else None,
-            detected=detected, angle=primary_angle, reps=reps, shape=frame.shape,
+            detected=detected, angle=primary_angle, reps=reps, shape=frame_shape,
         )
         return _finish(frame, overlay, items)
 
     # ── Regular body-pose path (all other exercise types) ─────────
-    results = None
-    try:
-        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-        rgb.flags.writeable = False
-        _pose = ctx.pose
-        if _pose is not None:
-            results = _pose.process(rgb)
-        rgb.flags.writeable = True
-    except Exception as e:
-        print(f"MJPEG: MediaPipe processing failed: {e}")
-        results = None
-
-    results = _focus_filter(ctx, results, frame.shape)
+    results = _focus_filter(ctx, src.pose(), frame_shape, src.reset_tracker)
     person_found = bool(results and results.pose_landmarks)
 
     # "detected" now means "the joints THIS exercise needs are
@@ -827,14 +863,14 @@ def _process_frame_locked(ctx: UserContext, frame, overlay: bool = False):
             time.time(),
             results.pose_landmarks.landmark if person_found else None,
             results.pose_world_landmarks.landmark if person_found and results.pose_world_landmarks else None,
-            frame.shape,
+            frame_shape,
         )
 
     if not person_found and overlay:
         # nobody this frame: let the display stabiliser hold the last good joints briefly
         out, state = ctx.stabilizer.lost(time.time())
         if (state == 2).any():
-            h, w = frame.shape[0], frame.shape[1]
+            h, w = frame_shape[0], frame_shape[1]
             items["p"] = _stabilized_rows(out, state, (w / h) if h else 1.0)
 
     if person_found and mp_drawing is not None:
@@ -845,7 +881,7 @@ def _process_frame_locked(ctx: UserContext, frame, overlay: bool = False):
         if overlay:
             _items_pose_filtered(items, results.pose_landmarks.landmark, active_exercise, side)
             _items_pose_points(items, ctx, results.pose_landmarks.landmark,
-                               results.pose_world_landmarks, frame.shape)
+                               results.pose_world_landmarks, frame_shape)
         else:
             _draw_stick_figure(frame, ctx, results.pose_landmarks.landmark, results.pose_world_landmarks)
 
@@ -876,7 +912,7 @@ def _process_frame_locked(ctx: UserContext, frame, overlay: bool = False):
         # Stage 9: joints a config declares beyond the fixed set above (e.g. a trunk-lean
         # "trunk" joint), computed from the config's own points.
         try:
-            angles.update(_config_extra_angles(lm, frame.shape, active_exercise))
+            angles.update(_config_extra_angles(lm, frame_shape, active_exercise))
         except Exception as e:
             print(f"MJPEG: config angle calculation failed: {e}")
 
@@ -901,7 +937,7 @@ def _process_frame_locked(ctx: UserContext, frame, overlay: bool = False):
         ctx.live_cues.update(
             time.time(),
             results.pose_landmarks.landmark if person_found else None,
-            frame.shape, active_exercise, {"left": "right", "right": "left"}.get(side, "both"),   # mirrored -> patient side
+            frame_shape, active_exercise, {"left": "right", "right": "left"}.get(side, "both"),   # mirrored -> patient side
             {"rom_pct": rom_pct if person_found else None,
              "stability": stability if person_found else None,
              "smoothness": smoothness if person_found else None,
@@ -927,7 +963,7 @@ def _process_frame_locked(ctx: UserContext, frame, overlay: bool = False):
         pose=results.pose_landmarks.landmark if person_found else None,
         world=(results.pose_world_landmarks.landmark
                if person_found and results.pose_world_landmarks else None),
-        detected=detected, angle=primary_angle, reps=reps, shape=frame.shape,
+        detected=detected, angle=primary_angle, reps=reps, shape=frame_shape,
     )
     return _finish(frame, overlay, items)
 

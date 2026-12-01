@@ -4,3 +4,5 @@
 *.jpg binary
 *.jpeg binary
 *.pdf binary
+*.wasm binary
+*.task binary
